@@ -14,6 +14,7 @@ import { mailConfigured } from "@/server/mail";
 import { ReceiptPdf } from "./receipt-pdf";
 import { enabledMethods } from "@/lib/catalog";
 import { EditSale } from "./edit-sale";
+import { EditTradeIns } from "./edit-tradeins";
 import { SaleActions } from "./sale-actions";
 
 export default async function SalePage({ params, searchParams }: PageProps<"/ventas/[id]">) {
@@ -33,6 +34,11 @@ export default async function SalePage({ params, searchParams }: PageProps<"/ven
   const evs = canTrace ? await db.select().from(itemEvents).where(inArray(itemEvents.itemId, ids)).orderBy(asc(itemEvents.t), asc(itemEvents.id)) : [];
   const allyName = new Map((await db.select({ id: allies.id, name: allies.name }).from(allies)).map((x) => [x.id, x.name]));
   const canCost = hasPerm(me, "cost_view");
+  // Retomas de la factura: datos actuales del equipo para poder corregirlos.
+  const tIds = (s.tradeins ?? []).map((t) => t.item);
+  const tItems = tIds.length && (hasPerm(me, "tradein") || hasPerm(me, "settings")) ? await db.select().from(items).where(inArray(items.id, tIds)) : [];
+  const holders = s.payments.filter((p) => p.holder);
+  const gifts = s.lines.filter((l) => l.gift);
   // Todo lo que se hizo con esta venta (creación, ediciones, pagos, devoluciones, envío por correo…).
   const trail = hasPerm(me, "reports") ? await db.select().from(feed).where(ilike(feed.x, `%${s.no.replace(/[%_]/g, "")}%`)).orderBy(desc(feed.t)).limit(40) : [];
   return (
@@ -49,6 +55,22 @@ export default async function SalePage({ params, searchParams }: PageProps<"/ven
       {s.tradeins?.length > 0 && (
         <div className="no-print mx-auto mt-4 max-w-[820px] rounded-lg border border-line p-3 text-[13px]">
           <b>Retomas recibidas:</b> {s.tradeins.map((t) => <Link key={t.item} className="ml-2 underline" target="_blank" href={`/retomas/acta/${t.item}`}>📄 Acta de {t.name}</Link>)}
+        </div>
+      )}
+      {tItems.length > 0 && (
+        <div className="no-print mx-auto mt-4 max-w-[820px]">
+          <EditTradeIns saleId={s.id} no={s.no} trades={s.tradeins.flatMap((t) => { const it = tItems.find((x) => x.id === t.item); return it ? [{ item: it.id, cat: it.cat, name: it.name, spec: it.spec, color: it.color, cond: it.cond, serial: it.serial, serial2: it.serial2, batt: it.batt, sim: it.sim, amount: t.amount, notes: it.notes }] : []; })} />
+        </div>
+      )}
+      {holders.length > 0 && (
+        <div className="no-print mx-auto mt-4 max-w-[820px] rounded-lg border border-blue-300 bg-blue-50 p-3 text-[13px] text-blue-900">
+          <b>💳 Pago a nombre de otra persona:</b>
+          <ul className="mt-1 space-y-0.5">{holders.map((p, i) => <li key={i}>{p.method} · {fmt(p.amount)} — titular <b>{p.holder!.name}</b>{p.holder!.rel ? ` (${p.holder!.rel})` : ""}{p.holder!.doc ? ` · doc. ${p.holder!.doc}` : ""}{p.holder!.phone ? ` · ${p.holder!.phone}` : ""} · la factura es de <b>{client?.name ?? "mostrador"}</b></li>)}</ul>
+        </div>
+      )}
+      {gifts.length > 0 && (
+        <div className="no-print mx-auto mt-4 max-w-[820px] rounded-lg border border-green-300 bg-green-50 p-3 text-[13px] text-green-900">
+          <b>🎁 Obsequios en esta venta:</b> {gifts.map((l) => `${l.name}${l.qty > 1 ? ` ×${l.qty}` : ""} (valía ${fmt((l.giftValue ?? 0) * l.qty)}${canCost ? `, costo ${fmt(l.cost * l.qty)}` : ""})`).join(" · ")}
         </div>
       )}
       {s.lines.some((l) => l.supplier) && (
@@ -98,7 +120,7 @@ export default async function SalePage({ params, searchParams }: PageProps<"/ven
           <EditSale banks={cfg.banks} methods={[...enabledMethods(cfg), "Retoma", "Abono previo"]} sale={{
             id: s.id, no: s.no, t: s.t, disc: s.disc, notes: s.notes, prepaid: s.prepaid,
             lines: s.lines.map((l) => ({ name: l.name, item: l.item, qty: l.qty, ret: l.ret || 0, price: l.price, cost: l.cost, warr: l.warr, serial: l.serial, serial2: l.serial2 ?? "", batt: l.batt ?? null })),
-            payments: s.payments.map((p) => ({ method: p.method, amount: p.amount, t: p.t, bank: p.bank })),
+            payments: s.payments.map((p) => ({ method: p.method, amount: p.amount, t: p.t, bank: p.bank, ref: p.ref, holder: p.holder })),
           }} />
         </div>
       )}

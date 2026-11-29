@@ -2,7 +2,7 @@
 import type { QuoteCfg } from "@/lib/tradein";
 import { ScanButton, codeFor } from "@/components/scan-button";
 import { useRouter } from "next/navigation";
-import { useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import { createHoldAction, createSaleAction } from "@/app/actions/sales";
 import { CATALOG, CATS, COLOR_OPTIONS, SPEC_OPTIONS, feeFor, isMobile, type Cat } from "@/lib/catalog";
 import { ComboSelect } from "@/components/combo-select";
@@ -16,12 +16,14 @@ import { TradeinForm, type TradePayload } from "@/components/tradein-form";
 import { ScanDialog } from "@/components/scan-dialog";
 import { fdatey, initials } from "@/lib/format";
 import { MoneyInput } from "@/components/money-input";
+import { FINANCED, HolderFields, type HolderValue } from "@/components/holder-fields";
+import { DRAFT_EVENT, draftKey } from "@/lib/draft";
 
 const CAT_ICON: Record<string, string> = { iPhone: "📱", iPad: "📲", Mac: "💻", "Apple Watch": "⌚", AirPods: "🎧", Accesorios: "🔌" };
 
 export type PosItem = { id: string; cat: string; name: string; spec: string; color: string; cond: string; serial: string; serial2: string; qty: number; price: number; cost: number; warr: number; track: string; hold: Hold | null };
-type Line = { id: string; qty: number };
-type Pay = { method: string; amount: string; bank?: string };
+type Line = { id: string; qty: number; /** Obsequio: se descuenta del inventario pero sale en $0. */ gift?: boolean };
+type Pay = { method: string; amount: string; bank?: string; holder?: HolderValue | null };
 
 type Props = {
   items: PosItem[];
@@ -34,9 +36,10 @@ type Props = {
   /** Tiendas aliadas activas: proveedor de un producto fuera de inventario. */
   allies: { id: string; name: string }[];
   start: { item: string; mode: "contado" | "apartado"; hold: string };
+  userId: string;
 };
 
-export function PosClient({ items, clients, cfg, can, start, warr, allies, quoteCfg, cats }: Props) {
+export function PosClient({ items, clients, cfg, can, start, warr, allies, quoteCfg, cats, userId }: Props) {
   const router = useRouter();
   const byId = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
   const finishing = start.hold ? byId.get(start.hold) ?? null : null;
@@ -78,9 +81,11 @@ export function PosClient({ items, clients, cfg, can, start, warr, allies, quote
   const [warrTyped, setWarrTyped] = useState<Record<string, string>>({});
   const cart = lines.map((l) => ({ l, it: byId.get(l.id)! })).filter((x) => x.it).map((x) => {
     const orig = x.it.price, t = typed[x.it.id];
-    const price = t !== undefined && t !== "" ? +t || 0 : orig;
-    return { ...x, it: { ...x.it, price }, noPrice: !(orig > 0), orig, edited: price !== orig };
+    const gift = !!x.l.gift;
+    const price = gift ? 0 : t !== undefined && t !== "" ? +t || 0 : orig;
+    return { ...x, it: { ...x.it, price }, noPrice: !(orig > 0) && !gift, orig, edited: !gift && price !== orig, gift };
   });
+  const giftCount = cart.filter((x) => x.gift).length;
   const T = posTotals([...cart.map((x) => ({ price: x.it.price, cost: x.it.cost, qty: x.l.qty })), ...customs.map((c) => ({ price: +c.price || 0, cost: +c.cost || 0, qty: c.qty }))], { type: discType, value: +disc || 0 }, finishing?.hold?.abono ?? 0);
   const anyItem = cart.length + customs.length > 0;
   const hold = mode === "apartado";
@@ -128,14 +133,56 @@ export function PosClient({ items, clients, cfg, can, start, warr, allies, quote
     return words.every((w) => hay.includes(w));
   }).slice(0, 120);
 
+  const [giftMode, setGiftMode] = useState(false);
   const add = (id: string) => {
     const it = byId.get(id)!;
     setLines((ls) => {
       const ex = ls.find((l) => l.id === id);
       if (ex) return isQty(it) ? ls.map((l) => (l.id === id ? { ...l, qty: Math.min(it.qty, l.qty + 1) } : l)) : ls;
-      return [...ls, { id, qty: 1 }];
+      return [...ls, { id, qty: 1, ...(giftMode && !hold && !finishing ? { gift: true } : {}) }];
     });
   };
+  const toggleGift = (id: string) => setLines((ls) => ls.map((l) => (l.id === id ? { ...l, gift: !l.gift } : l)));
+
+  // Borrador: lo que se va armando queda guardado en este equipo; si se sale antes de cobrar, se puede retomar.
+  type Draft = { t: number; lines: Line[]; typed: Record<string, string>; warrTyped: Record<string, string>; customs: Custom[]; trades: TradePayload[]; client: string; newC: boolean; nc: typeof nc; discType: "pct" | "cop"; disc: string; reason: string; pays: Pay[]; notes: string; saleDate: number | null; mode: "contado" | "apartado" };
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [draftReady, setDraftReady] = useState(false);
+  useEffect(() => {
+    // Se lee en un segundo momento (no en el primer render) para que el servidor y el navegador pinten lo mismo.
+    const tm = setTimeout(() => {
+      if (!start.hold) {
+        try {
+          const raw = localStorage.getItem(draftKey(userId));
+          if (raw) {
+            const d = JSON.parse(raw) as Draft;
+            const alive = d.lines.filter((l) => byId.has(l.id)).length + d.customs.length + d.trades.length;
+            if (alive > 0 && !(start.item && !d.lines.length)) setDraft(d); else localStorage.removeItem(draftKey(userId));
+          }
+        } catch { /* sin almacenamiento: no hay borrador */ }
+      }
+      setDraftReady(true);
+    }, 0);
+    return () => clearTimeout(tm);
+  }, [userId, start.hold, start.item, byId]);
+  const hasStuff = lines.length > 0 || customs.length > 0 || trades.length > 0 || !!client || (newC && !!nc.name.trim()) || !!notes.trim();
+  useEffect(() => {
+    if (!draftReady || draft || finishing) return;
+    try {
+      if (hasStuff) localStorage.setItem(draftKey(userId), JSON.stringify({ t: Date.now(), lines, typed, warrTyped, customs, trades, client, newC, nc, discType, disc, reason, pays, notes, saleDate, mode } satisfies Draft));
+      else localStorage.removeItem(draftKey(userId));
+      window.dispatchEvent(new Event(DRAFT_EVENT));
+    } catch { /* si el navegador no deja guardar, se sigue sin borrador */ }
+  }, [draftReady, draft, finishing, hasStuff, userId, lines, typed, warrTyped, customs, trades, client, newC, nc, discType, disc, reason, pays, notes, saleDate, mode]);
+  const clearDraft = () => { try { localStorage.removeItem(draftKey(userId)); window.dispatchEvent(new Event(DRAFT_EVENT)); } catch { /* nada */ } };
+  const restoreDraft = () => {
+    if (!draft) return;
+    setLines(draft.lines.filter((l) => byId.has(l.id))); setTyped(draft.typed); setWarrTyped(draft.warrTyped); setCustoms(draft.customs); setTrades(draft.trades);
+    setClient(draft.client); setNewC(draft.newC); setNc(draft.nc); setDiscType(draft.discType); setDisc(draft.disc); setReason(draft.reason); setPays(draft.pays.length ? draft.pays : [{ method: cfg.methods[0], amount: "" }]);
+    setNotes(draft.notes); setSaleDate(draft.saleDate); setMode(draft.mode);
+    setDraft(null);
+  };
+  const discardDraft = () => { clearDraft(); setDraft(null); };
   const setQty = (id: string, n: number) => setLines((ls) => ls.map((l) => (l.id === id ? { ...l, qty: Math.max(1, Math.min(byId.get(id)!.qty, n)) } : l)));
 
   function confirm() {
@@ -146,16 +193,18 @@ export function PosClient({ items, clients, cfg, can, start, warr, allies, quote
       if (hold) {
         const r = await createHoldAction({ item: cart[0].it.id, client: client_, newClient, abono, method: abonoMethod, ...(holdUntil ? { until: holdUntil } : {}) });
         if (!r.ok) return setErr(r.error);
+        clearDraft();
         router.push("/apartados");
       } else {
         const r = await createSaleAction({
           ...(saleDate ? { date: saleDate } : {}),
-          lines: cart.map((x) => ({ item: x.it.id, qty: x.l.qty, ...(x.noPrice || x.edited ? { price: x.it.price } : {}), ...((warrTyped[x.it.id] ?? "") !== "" && (+warrTyped[x.it.id] > 0 || x.it.cat === "Accesorios") ? { warr: Math.max(0, +warrTyped[x.it.id] || 0) } : {}) })), client: client_, newClient,
+          lines: cart.map((x) => ({ item: x.it.id, qty: x.l.qty, ...(x.gift ? { gift: true } : {}), ...(x.noPrice || x.edited ? { price: x.it.price } : {}), ...((warrTyped[x.it.id] ?? "") !== "" && (+warrTyped[x.it.id] > 0 || x.it.cat === "Accesorios") ? { warr: Math.max(0, +warrTyped[x.it.id] || 0) } : {}) })), client: client_, newClient,
           custom: customs.map((c) => ({ ...c, price: +c.price || 0, cost: +c.cost || 0, warr: +c.warr || 0, batt: c.batt === "" ? null : +c.batt })),
-          discount: { type: discType, value: +disc || 0 }, discReason: reason, payments: due > 0 ? resolved.filter((p) => p.amount > 0) : [], notes, cash: +cash || 0, holdItem: finishing?.id ?? null,
+          discount: { type: discType, value: +disc || 0 }, discReason: reason, payments: due > 0 ? resolved.filter((p) => p.amount > 0).map((p) => ({ method: p.method, amount: p.amount, bank: p.bank, holder: FINANCED.has(p.method) ? pays[resolved.indexOf(p)]?.holder ?? null : null, ref: "" })) : [], notes, cash: +cash || 0, holdItem: finishing?.id ?? null,
           tradeins: trades.map((t) => ({ item: t.item, official: t.official, ownerApproved: t.ownerApproved })),
         });
         if (!r.ok) return setErr(r.error);
+        clearDraft();
         router.push(`/ventas/${r.data}?nueva=1`);
       }
     });
@@ -179,6 +228,12 @@ export function PosClient({ items, clients, cfg, can, start, warr, allies, quote
             </button>
           ))}
         </div>
+        {!finishing && !hold && (
+          <div className={`flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5 ${giftMode ? "bg-green-bg" : ""}`}>
+            <button type="button" aria-pressed={giftMode} onClick={() => setGiftMode(!giftMode)} className={`btn sm ${giftMode ? "primary" : ""}`}>🎁 {giftMode ? "Modo obsequio activo" : "Obsequio"}</button>
+            <span className="note">{giftMode ? "Lo que toques se agrega como regalo: descuenta del inventario y sale en $0 en la factura." : "Toca para regalar un producto (descuenta del inventario y figura en $0)."}</span>
+          </div>
+        )}
         {scanMsg && <p role="status" className="chip warn !rounded-md !whitespace-normal mx-4 mt-3 block">{scanMsg}</p>}
         <div className="grid max-h-[72vh] gap-3 overflow-y-auto p-4 sm:grid-cols-2 xl:grid-cols-3">
           {filtered.map((i) => (
@@ -193,7 +248,7 @@ export function PosClient({ items, clients, cfg, can, start, warr, allies, quote
                 <b className="text-[19px] tabular-nums">{i.price ? fmt(i.price) : <span className="chip warn">Sin precio</span>}</b>
                 <span className="note mono">{isQty(i) ? `${i.qty} uds.` : i.serial ? `•••${i.serial.slice(-5)}` : ""}</span>
               </div>
-              <span className="mt-2 text-[13px] font-semibold">+ Agregar</span>
+              <span className="mt-2 text-[13px] font-semibold">{giftMode && !hold ? "🎁 Agregar como obsequio" : "+ Agregar"}</span>
             </button>
           ))}
           {!filtered.length && <p className="note p-4">No hay productos disponibles con esa búsqueda. Si es un producto que no está en el inventario, usa «+ Producto fuera de inventario».</p>}
@@ -201,6 +256,12 @@ export function PosClient({ items, clients, cfg, can, start, warr, allies, quote
       </section>
 
       <section className="card p-4 space-y-4 self-start lg:sticky lg:top-4">
+        {draft && (
+          <div role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-[13px] text-amber-900">
+            <b>📝 Tienes una venta sin terminar</b> ({draft.lines.length + draft.customs.length} producto{draft.lines.length + draft.customs.length !== 1 ? "s" : ""}{draft.trades.length ? ` + ${draft.trades.length} retoma` : ""}) guardada el {new Date(draft.t).toLocaleString("es-CO", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}.
+            <div className="mt-2 flex gap-2"><button type="button" className="btn sm primary" onClick={restoreDraft}>Retomar esa venta</button><button type="button" className="btn sm" onClick={discardDraft}>Descartar y empezar de cero</button></div>
+          </div>
+        )}
         {finishing && <p className="chip info !rounded-md !whitespace-normal">Cerrando el apartado {finishing.hold?.no}: ya se abonaron {fmt(finishing.hold?.abono ?? 0)}.</p>}
         {!finishing && can.credit && (
           <div className="grid grid-cols-2 gap-1 rounded-lg bg-gray-bg p-1" role="tablist">
@@ -210,8 +271,8 @@ export function PosClient({ items, clients, cfg, can, start, warr, allies, quote
           </div>
         )}
         <div className="flex items-start justify-between border-b border-line pb-3">
-          <div><h2 className="text-lg font-bold">Venta</h2><p className="note"><span className="chip gray">Borrador</span> {fdatey(today)}</p></div>
-          {anyItem && !finishing && <button type="button" className="btn sm" onClick={() => { setLines([]); setTrades([]); setCustoms([]); }}>Vaciar</button>}
+          <div><h2 className="text-lg font-bold">Venta</h2><p className="note"><span className="chip gray">Borrador</span> {fdatey(today)}{!finishing && hasStuff ? " · se guarda solo" : ""}</p></div>
+          {anyItem && !finishing && <button type="button" className="btn sm" onClick={() => { setLines([]); setTrades([]); setCustoms([]); setTyped({}); setWarrTyped({}); }}>Vaciar</button>}
         </div>
         <div>
           {!anyItem ? (
@@ -222,13 +283,14 @@ export function PosClient({ items, clients, cfg, can, start, warr, allies, quote
             </div>
           ) : (
             <ul className="space-y-2">
-              {cart.map(({ l, it, noPrice, orig, edited }) => (
+              {cart.map(({ l, it, noPrice, orig, edited, gift }) => (
                 <li key={l.id} className="flex flex-wrap items-center gap-2">
-                  <div className="basis-full min-w-0"><b className="block text-[13px]">{it.name}{it.spec ? ` · ${it.spec}` : ""}</b><span className="note">{noPrice ? "Sin precio: escríbelo aquí (o déjalo en $0)" : edited ? `${fmt(it.price)} (antes ${fmt(orig)})` : fmt(it.price)}{it.color ? " · " + it.color : ""}</span></div>
-                  <MoneyInput className="!w-36" placeholder={noPrice ? "Precio venta" : `✎ ${fmt(orig)}`} title="Escribe aquí el precio al que se vende" aria-label={`Precio de ${it.name}`} value={typed[it.id] ?? ""} onChange={(x) => setTyped({ ...typed, [it.id]: x })} />
+                  <div className="basis-full min-w-0"><b className="block text-[13px]">{it.name}{it.spec ? ` · ${it.spec}` : ""}</b><span className="note">{gift ? `🎁 Obsequio · valía ${fmt(orig * l.qty)} · sale en $0 pero descuenta del inventario` : noPrice ? "Sin precio: escríbelo aquí (o déjalo en $0)" : edited ? `${fmt(it.price)} (antes ${fmt(orig)})` : fmt(it.price)}{it.color ? " · " + it.color : ""}</span></div>
+                  <MoneyInput className="!w-36" disabled={gift} placeholder={gift ? "$0 (obsequio)" : noPrice ? "Precio venta" : `✎ ${fmt(orig)}`} title="Escribe aquí el precio al que se vende" aria-label={`Precio de ${it.name}`} value={typed[it.id] ?? ""} onChange={(x) => setTyped({ ...typed, [it.id]: x })} />
                   <input type="number" min={it.cat === "Accesorios" ? 0 : 1} max={60} className="!w-16" aria-label={`Garantía en meses de ${it.name}`} title="Garantía (meses); en accesorios 0 = sin garantía" placeholder={it.cat === "Accesorios" ? (it.warr > 0 ? `${it.warr} m` : "sin") : `${it.warr > 0 ? it.warr : (warr[it.cond] > 0 ? warr[it.cond] : 1)} m`} value={warrTyped[it.id] ?? ""} onChange={(e) => setWarrTyped({ ...warrTyped, [it.id]: e.target.value })} />
                   {isQty(it) && <input type="number" aria-label="Cantidad" className="!w-16" min={1} max={it.qty} value={l.qty} onChange={(e) => setQty(l.id, +e.target.value)} />}
-                  <b className="tabular-nums w-24 text-right">{fmt(it.price * l.qty)}</b>
+                  <b className="tabular-nums w-24 text-right">{gift ? <span className="chip ok">Obsequio</span> : fmt(it.price * l.qty)}</b>
+                  {!finishing && !hold && <button type="button" className={`btn sm ${gift ? "primary" : ""}`} aria-pressed={gift} title={gift ? "Quitar el obsequio: vuelve a su precio" : "Regalar este producto: descuenta del inventario y sale en $0"} aria-label={`${gift ? "Quitar obsequio de" : "Regalar"} ${it.name}`} onClick={() => toggleGift(l.id)}>🎁</button>}
                   {!(finishing && finishing.id === l.id) && <button type="button" className="btn sm" aria-label={`Quitar ${it.name}`} onClick={() => setLines((ls) => ls.filter((x) => x.id !== l.id))}>✕</button>}
                 </li>
               ))}
@@ -353,6 +415,7 @@ export function PosClient({ items, clients, cfg, can, start, warr, allies, quote
                   <select value={p.method} onChange={(e) => setPays(pays.map((x, j) => (j === i ? { ...x, method: e.target.value } : x)))} aria-label="Método de pago">{cfg.methods.map((m) => <option key={m} value={m}>{m}</option>)}</select>
                   <MoneyInput value={p.amount} placeholder={i === autoIdx ? String(resolved[i].amount) : ""} onChange={(val) => setPays(pays.map((x, j) => (j === i ? { ...x, amount: val } : x)))} aria-label="Valor del pago" />
                   {fees[i] > 0 && paid <= due && <span className="col-span-3 -mt-1 text-[12px] text-amber-t">+ recargo {p.method} (÷ {((100 - pct(p.method)) / 100).toLocaleString("es-CO")}): {fmt(fees[i])} · el cliente paga {fmt(resolved[i].amount + fees[i])}</span>}
+                  {FINANCED.has(p.method) && <HolderFields label={p.method} value={p.holder ?? null} onChange={(h) => setPays(pays.map((y, j) => (j === i ? { ...y, holder: h } : y)))} />}
                   {p.method === "Transferencia" && <ComboSelect className="col-span-3" ariaLabel="Banco de la transferencia" value={p.bank ?? ""} options={cfg.banks} placeholder="¿A qué banco entró? (opcional)" onChange={(x) => setPays(pays.map((y, j) => (j === i ? { ...y, bank: x } : y)))} />}
                   {pays.length > 1 ? <button type="button" className="btn sm" aria-label="Quitar pago" onClick={() => setPays(pays.filter((_, j) => j !== i))}>✕</button> : <span />}
                 </div>
@@ -380,6 +443,7 @@ export function PosClient({ items, clients, cfg, can, start, warr, allies, quote
 
         <div className="space-y-1 border-t border-line pt-3">
           <div className="flex justify-between"><span className="text-t2">Subtotal</span><span>{fmt(T.sub)}</span></div>
+          {giftCount > 0 && <div className="flex justify-between"><span className="text-t2">🎁 Obsequios ({giftCount})</span><span className="text-green-t">$0</span></div>}
           {T.discAmt > 0 && <div className="flex justify-between"><span className="text-t2">Descuento ({+T.pct.toFixed(1)}%)</span><span className="text-red-t">−{fmt(T.discAmt)}</span></div>}
           {T.prepaid > 0 && <div className="flex justify-between"><span className="text-t2">Abonos del apartado</span><span className="text-green-t">−{fmt(T.prepaid)}</span></div>}
           {tradeTotal > 0 && <div className="flex justify-between"><span className="text-t2">Retoma ({trades.length})</span><span className="text-green-t">−{fmt(tradeTotal)}</span></div>}

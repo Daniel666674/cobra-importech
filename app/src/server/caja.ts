@@ -5,6 +5,7 @@ import { allies, allyMoves, cashCloses, cashMoves, items, sales, type Payment } 
 import { METHODS, feeFor, surchargeOf } from "@/lib/catalog";
 import { DAY, fmt } from "@/lib/format";
 import { saleVoid } from "@/lib/sales";
+import { allyBankPayments, holderInput } from "./sales";
 import { AppError, copField, esc, logFeed, need, type Actor } from "./core";
 import { settings } from "@/db/schema";
 
@@ -97,19 +98,38 @@ export async function receivables(db: Db) {
   return ss.sort((a, b) => a.t - b.t);
 }
 
+/** Hora en que se anota un pago: «hoy» = ahora; otro día = mediodía de ese día (Bogotá). */
+function payTime(date: number | undefined, now = Date.now()) {
+  if (!date) return now;
+  if (date > now + 18 * 3600_000) throw new AppError("La fecha del pago no puede ser futura", "invalid");
+  const ymd = new Date(date - 5 * 3600_000).toISOString().slice(0, 10);
+  if (ymd === bogotaToday(now)) return now;
+  return Math.min(dayRange(ymd).from + 12 * 3600_000, now);
+}
+
 export async function payPending(db: Db, a: Actor, saleId: string, raw: unknown) {
   need(a, "sell");
-  const v = z.object({ amount: copField("el valor del pago", 1), method: z.enum(METHODS) }).parse(raw);
+  const v = z.object({
+    amount: copField("el valor del pago", 1), method: z.enum(METHODS),
+    /** Día en que entró el dinero (vacío = hoy). */
+    date: z.coerce.number().int().min(Date.UTC(2020, 0, 1), "La fecha del pago no es válida").optional(),
+    bank: z.string().trim().max(40).default(""), ref: z.string().trim().max(80).default(""),
+    holder: holderInput.nullish(),
+  }).parse(raw);
   return db.transaction(async (tx) => {
     const [s] = await tx.select().from(sales).where(eq(sales.id, saleId)).for("update");
     if (!s) throw new AppError("Venta no encontrada", "notfound");
     if (v.amount > s.pending) throw new AppError(`El pago supera el saldo pendiente (${fmt(s.pending)})`, "invalid");
     const [cfg] = await tx.select().from(settings).limit(1);
     const fee = feeFor(surchargeOf(cfg, v.method), v.amount);
-    const pay: Payment = { method: v.method, amount: v.amount, t: Date.now(), ...(fee ? { fee } : {}) };
+    const t = payTime(v.date);
+    const pay: Payment = { method: v.method, amount: v.amount, t, ...(fee ? { fee } : {}), ...(v.method === "Transferencia" && v.bank ? { bank: v.bank } : {}), ...(v.ref ? { ref: v.ref } : {}), ...(v.holder ? { holder: v.holder } : {}) };
     const pending = s.pending - v.amount;
-    await tx.update(sales).set({ payments: [...s.payments, pay], pending, surcharge: s.surcharge + fee, method: s.payments.length ? "Mixto" : v.method }).where(eq(sales.id, saleId));
-    await logFeed(tx, a, "owner", "💵", `Pago de <b>${fmt(v.amount)}</b> en ${esc(s.no)} (${esc(v.method)}) · ${pending ? `saldo ${fmt(pending)}` : "saldado"} · ${esc(a.name)}`);
+    const payments = [...s.payments, pay];
+    await tx.update(sales).set({ payments, pending, surcharge: s.surcharge + fee, method: s.payments.length ? "Mixto" : v.method }).where(eq(sales.id, saleId));
+    await allyBankPayments(tx, a, payments, s.no);
+    const when = Date.now() - t < 60_000 ? "" : ` · del ${new Date(t).toLocaleDateString("es-CO", { timeZone: "America/Bogota" })}`;
+    await logFeed(tx, a, "owner", "💵", `Pago de <b>${fmt(v.amount)}</b> en ${esc(s.no)} (${esc(v.method)}${pay.bank ? " · " + esc(pay.bank) : ""})${when}${v.holder ? ` · a nombre de ${esc(v.holder.name)}${v.holder.rel ? " (" + esc(v.holder.rel) + ")" : ""}` : ""} · ${pending ? `saldo ${fmt(pending)}` : "saldado"} · ${esc(a.name)}`);
     return { pending };
   });
 }

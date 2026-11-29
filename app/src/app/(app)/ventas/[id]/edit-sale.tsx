@@ -6,13 +6,14 @@ import { useState, useTransition } from "react";
 import { editSaleAction } from "@/app/actions/sales";
 import { DateField } from "@/components/date-field";
 import { MoneyInput } from "@/components/money-input";
+import { FINANCED, HolderFields, type HolderValue } from "@/components/holder-fields";
 import { fmt } from "@/lib/format";
 import { saleNet } from "@/lib/sales";
 
 export type EditableSale = {
   id: string; no: string; t: number; disc: number; notes: string; prepaid: number;
   lines: { name: string; item: string; qty: number; ret: number; price: number; cost: number; warr: number; serial: string; serial2: string; batt: number | null }[];
-  payments: { method: string; amount: number; t?: number; bank?: string }[];
+  payments: { method: string; amount: number; t?: number; bank?: string; ref?: string; holder?: { name: string; doc: string; rel: string; phone?: string } }[];
 };
 
 /** Corrige una venta guardada: fecha, precios, costos, seriales, batería, garantía, descuento y pagos. */
@@ -23,7 +24,7 @@ export function EditSale({ sale, methods, banks }: { sale: EditableSale; methods
   const [disc, setDisc] = useState(String(sale.disc));
   const [notes, setNotes] = useState(sale.notes);
   const [lines, setLines] = useState(sale.lines.map((l) => ({ ...l, price: String(l.price), cost: String(l.cost), warr: String(l.warr), qty: String(l.qty), batt: l.batt == null ? "" : String(l.batt) })));
-  const [pays, setPays] = useState(sale.payments.map((p) => ({ method: p.method, amount: String(p.amount), t: p.t, bank: p.bank ?? "" })));
+  const [pays, setPays] = useState(sale.payments.map((p) => ({ method: p.method, amount: String(p.amount), t: p.t, bank: p.bank ?? "", ref: p.ref ?? "", holder: p.holder ? { name: p.holder.name, doc: p.holder.doc, rel: p.holder.rel, phone: p.holder.phone ?? "" } as HolderValue | null : null as HolderValue | null })));
   const [err, setErr] = useState("");
   const [busy, start] = useTransition();
   if (!open) return <button className="btn" onClick={() => setOpen(true)}>✏️ Editar venta</button>;
@@ -37,7 +38,7 @@ export function EditSale({ sale, methods, banks }: { sale: EditableSale; methods
     const r = await editSaleAction(sale.id, {
       date, notes, disc: +disc || 0,
       lines: lines.map((l) => ({ price: l.price, cost: l.cost, warr: l.warr, serial: l.serial, serial2: l.serial2, batt: l.batt, ...(l.item ? {} : { qty: l.qty }) })),
-      payments: pays.map((p) => ({ method: p.method, amount: p.amount || "0", t: p.t, bank: p.method === "Transferencia" ? p.bank : "" })),
+      payments: pays.map((p) => ({ method: p.method, amount: p.amount || "0", t: p.t, bank: p.method === "Transferencia" ? p.bank : "", ref: p.ref, holder: FINANCED.has(p.method) ? p.holder : null })),
     });
     if (r.ok) { setOpen(false); router.refresh(); } else setErr(r.error);
   });
@@ -67,14 +68,15 @@ export function EditSale({ sale, methods, banks }: { sale: EditableSale; methods
       <div>
         <b className="block text-[13px] mb-1">Pagos</b>
         {pays.map((p, i) => (
-          <div key={i} className="mb-2 flex gap-2">
+          <div key={i} className="mb-2 flex flex-wrap gap-2">
             <select aria-label="Forma de pago" value={p.method} onChange={(e) => setPays(pays.map((x, j) => (j === i ? { ...x, method: e.target.value } : x)))}>{[...new Set([...methods, p.method])].map((m) => <option key={m}>{m}</option>)}</select>
             {p.method === "Transferencia" && <ComboSelect ariaLabel="Banco" value={p.bank} options={banks} placeholder="Banco…" onChange={(x) => setPays(pays.map((y, j) => (j === i ? { ...y, bank: x } : y)))} />}
             <MoneyInput aria-label="Valor del pago" value={p.amount} onChange={(x) => setPays(pays.map((y, j) => (j === i ? { ...y, amount: x } : y)))} />
             <button type="button" className="btn sm" aria-label="Quitar pago" onClick={() => setPays(pays.filter((_, j) => j !== i))}>✕</button>
+            {FINANCED.has(p.method) && <div className="grid w-full grid-cols-3"><HolderFields label={p.method} value={p.holder} onChange={(h) => setPays(pays.map((y, j) => (j === i ? { ...y, holder: h } : y)))} /></div>}
           </div>
         ))}
-        <button type="button" className="btn sm" onClick={() => setPays([...pays, { method: methods[0], amount: "", t: undefined, bank: "" }])}>+ Agregar pago</button>
+        <button type="button" className="btn sm" onClick={() => setPays([...pays, { method: methods[0], amount: "", t: undefined, bank: "", ref: "", holder: null }])}>+ Agregar pago</button>
       </div>
       <p className="text-[13px]">Total: <b>{fmt(total)}</b> · Pagado: <b>{fmt(paid + sale.prepaid)}</b>{pending > 0 && <> · <b className="text-red-600">Saldo pendiente: {fmt(pending)}</b></>}</p>
       {err && <p role="alert" className="chip bad !rounded-md !whitespace-normal">{err}</p>}

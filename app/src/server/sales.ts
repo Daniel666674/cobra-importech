@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "@/db";
-import { allies, allyMoves, claims, clients, counters, holdHistory, items, sales, settings, type Hold, type Payment, type SaleLine } from "@/db/schema";
+import { allies, allyMoves, claims, clients, counters, holdHistory, items, sales, settings, type Hold, type Holder, type Payment, type SaleLine } from "@/db/schema";
 import { CONDS, METHODS, noWarrantyOk, feeFor, surchargeOf } from "@/lib/catalog";
 import { DAY, fmt } from "@/lib/format";
 import { holdBal, holdMin } from "@/lib/hold";
@@ -11,6 +11,14 @@ import { AppError, copField, addEvent, can, diffText, esc, logFeed, need, nextCo
 import { insertItem, prepareItem, type PreparedItem } from "./inventory";
 
 const method = z.enum(METHODS);
+/** Titular de una financiación (Addi, Vanti…) cuando es otra persona distinta a la de la factura. */
+export const holderInput = z.object({
+  name: z.string().trim().min(2, "Escribe el nombre del titular de Addi").max(80),
+  doc: z.string().trim().max(30).default(""),
+  rel: z.string().trim().max(40).default(""),
+  phone: z.string().trim().max(20).default(""),
+});
+const payExtra = { holder: holderInput.nullish(), ref: z.string().trim().max(80).default("") };
 const clientNew = z.object({
   name: z.string().trim().min(1, "Escribe el nombre del cliente nuevo"),
   phone: z.string().trim().default(""),
@@ -21,7 +29,7 @@ const clientNew = z.object({
 
 export const saleInput = z.object({
   /** `price`: solo para productos sin precio de venta (se escribe en caja y queda guardado en el producto). */
-  lines: z.array(z.object({ item: z.string(), qty: z.coerce.number().int().min(1), price: copField("el precio de venta", 0).optional(), warr: z.coerce.number().int().min(0).max(60).optional() })).default([]),
+  lines: z.array(z.object({ item: z.string(), qty: z.coerce.number().int().min(1), price: copField("el precio de venta", 0).optional(), warr: z.coerce.number().int().min(0).max(60).optional(), /** Obsequio: sale del inventario pero se factura en $0. */ gift: z.boolean().default(false) })).default([]),
   /** Productos fuera de inventario (p. ej. un equipo que no estaba en stock): se facturan sin tocar el inventario. */
   custom: z.array(z.object({
     /** Categoría del producto fuera de inventario (la batería solo se exige a los iPhone). */
@@ -43,7 +51,7 @@ export const saleInput = z.object({
   newClient: clientNew.nullable().default(null),
   discount: z.object({ type: z.enum(["pct", "cop"]), value: z.coerce.number().min(0) }).default({ type: "pct", value: 0 }),
   discReason: z.string().trim().default(""),
-  payments: z.array(z.object({ method, amount: copField("el valor de cada forma de pago", 1), bank: z.string().trim().max(40).default("") })).default([]),
+  payments: z.array(z.object({ method, amount: copField("el valor de cada forma de pago", 1), bank: z.string().trim().max(40).default(""), ...payExtra })).default([]),
   notes: z.string().trim().default(""),
   cash: copField("el efectivo recibido").default(0),
   holdItem: z.string().nullable().default(null),
@@ -95,11 +103,20 @@ export async function createSale(db: Db, a: Actor, raw: unknown) {
     const rows = await tx.select().from(items).where(inArray(items.id, ids)).for("update");
     if (rows.length !== ids.length) throw new AppError("Un producto de la venta ya no existe", "notfound");
     const byId = new Map(rows.map((r) => [r.id, r]));
-    const lines = input.lines.map((l) => ({ it: byId.get(l.item)!, qty: l.qty, price: l.price, warr: l.warr }));
+    const lines = input.lines.map((l) => ({ it: byId.get(l.item)!, qty: l.qty, price: l.price, warr: l.warr, gift: l.gift }));
+    const gifts: { it: typeof rows[number]; value: number; qty: number }[] = [];
     const priced: { id: string; price: number }[] = [];
     const repriced: { id: string; from: number; to: number }[] = [];
-    for (const { it, qty, price } of lines) {
+    for (const { it, qty, price, gift } of lines) {
       if (!isAvail(it) && it.id !== input.holdItem) throw new AppError(`«${uname(it)}» ya no está disponible`, "conflict");
+      if (gift) {
+        // Obsequio: descuenta del inventario pero figura en $0 (queda anotado lo que valía y quién lo regaló).
+        if (it.id === input.holdItem) throw new AppError("Un apartado no se puede entregar como obsequio", "invalid");
+        if (isQty(it) ? qty > it.qty : qty !== 1) throw new AppError(isQty(it) ? `Solo hay ${it.qty} de «${it.name}»` : `«${uname(it)}» es un equipo único`, "conflict");
+        gifts.push({ it, value: it.price, qty });
+        it.price = 0;
+        continue;
+      }
       if (!(it.price > 0) && price !== undefined) {
         // Sin precio de venta: se toma el que se escribió en caja (si es mayor a 0 queda guardado en el producto; en $0 se vende así).
         it.price = price;
@@ -124,7 +141,7 @@ export async function createSale(db: Db, a: Actor, raw: unknown) {
     if (tradeTotal > T.due) throw new AppError(`La retoma (${fmt(tradeTotal)}) supera lo que falta por pagar (${fmt(T.due)}). Registra la retoma sola en «Retomas» y paga la diferencia al cliente.`, "invalid");
     for (const p of trades) if (lines.some(({ it }) => it.serial && it.serial === p.input.serial)) throw new AppError("El equipo de retoma no puede ser el mismo que se vende", "invalid");
     const cashDue = T.due - tradeTotal;
-    const pays: Payment[] = input.payments.map(({ bank, ...p }) => (bank ? { ...p, bank } : p));
+    const pays: Payment[] = input.payments.map(({ bank, holder, ref, ...p }) => ({ ...p, ...(bank ? { bank } : {}), ...(ref ? { ref } : {}), ...(holder ? { holder } : {}) }));
     const sum = pays.reduce((s, p) => s + p.amount, 0);
     // Los pagos pueden quedar incompletos (ventas viejas, datos que faltan): lo que no se cobró queda como saldo pendiente.
     // El recargo de Addi, Vanti o tarjeta se puede cobrar dentro de otro pago (p. ej. una transferencia de más): hasta ese tope se acepta.
@@ -150,9 +167,11 @@ export async function createSale(db: Db, a: Actor, raw: unknown) {
     const no = (cfg.invPrefix ?? "FV-") + inv;
     // Todo producto lleva garantía: la que se escribió en la venta, la del producto o, si no hay, la de su condición (mínimo 1 mes).
     const months = (cond: string, ...v: (number | undefined)[]) => v.find((x) => x != null && x > 0) ?? (cfg.warr[cond] > 0 ? cfg.warr[cond] : 1);
+    const giftOf = new Map(gifts.map((g) => [g.it.id, g.value]));
     const saleLines: SaleLine[] = lines.map(({ it, qty, warr: w }) => ({
       item: it.id, name: uname(it), color: it.color, cond: it.cond, serial: it.serial, ...(it.serial2 ? { serial2: it.serial2 } : {}), ...(it.batt != null ? { batt: it.batt } : {}), qty, price: it.price,
       cost: it.cost + (isQty(it) ? 0 : it.repairs || 0), warr: noWarrantyOk(it) ? (w ?? it.warr) : months(it.cond, w, it.warr), ret: 0, ...(it.ally ? { ally: it.ally } : {}), ...(it.sim ? { sim: it.sim } : {}),
+      ...(giftOf.has(it.id) ? { gift: true, giftValue: giftOf.get(it.id)! } : {}),
     }));
     // Tienda proveedora escrita a mano: se busca por nombre y, si no existe, se crea sola como tienda aliada (consignación).
     const known = new Map((await tx.select().from(allies)).map((x) => [x.name.trim().toLowerCase(), x]));
@@ -215,19 +234,22 @@ export async function createSale(db: Db, a: Actor, raw: unknown) {
     for (const { it, qty } of lines) {
       if (isQty(it)) {
         await tx.update(items).set({ qty: it.qty - qty }).where(eq(items.id, it.id));
-        await addEvent(tx, it.id, a, "Vendido ×" + qty, `${client?.name ?? "Mostrador"} · ${no}`, "ok");
+        await addEvent(tx, it.id, a, (giftOf.has(it.id) ? "Obsequio ×" : "Vendido ×") + qty, `${client?.name ?? "Mostrador"} · ${no}`, "ok");
         if (it.min && it.qty - qty <= it.min)
           await logFeed(tx, a, "reorder", "📈", `Stock bajo: <b>${esc(it.name)}</b> quedó con ${it.qty - qty} unidades (mínimo ${it.min})`);
       } else {
         await tx.update(items).set({ status: "Vendido", hold: null }).where(eq(items.id, it.id));
-        await addEvent(tx, it.id, a, "Vendido", `${client?.name ?? "Mostrador"} · ${row.method} · ${no}`, "ok");
+        await addEvent(tx, it.id, a, giftOf.has(it.id) ? "Obsequio" : "Vendido", `${client?.name ?? "Mostrador"} · ${giftOf.has(it.id) ? "regalo" : row.method} · ${no}`, "ok");
         await addEvent(tx, it.id, a, "Garantía activada", it.warr + " meses", "ok");
       }
     }
     if (now - when > 36 * 3600_000) await logFeed(tx, a, "owner", "📅", `Venta <b>${no}</b> registrada con fecha del ${new Date(when).toLocaleDateString("es-CO")} · ${esc(a.name)}`);
     await logFeed(tx, a, "fe", "🧾", `Comprobante <b>${no}</b> emitido · ${fmt(row.total)}${client ? " · " + esc(client.name) : ""}`);
     if (T.pct > cfg.maxDisc) await logFeed(tx, a, "owner", "🚨", `Alerta al dueño: descuento de <b>${T.pct.toFixed(1)}%</b> en ${no} (${esc(input.discReason)}) · ${esc(a.name)}`);
-    if (T.total < T.cost) await logFeed(tx, a, "owner", "🚨", `Alerta al dueño: <b>venta bajo costo</b> en ${no} (${esc(a.name)})`);
+    const giftCost = gifts.reduce((x, g) => x + g.qty * g.it.cost, 0);
+    if (T.total < T.cost - giftCost) await logFeed(tx, a, "owner", "🚨", `Alerta al dueño: <b>venta bajo costo</b> en ${no} (${esc(a.name)})`);
+    for (const g of gifts) await logFeed(tx, a, "owner", "🎁", `Obsequio en ${no}: <b>${esc(uname(g.it))}</b>${g.qty > 1 ? ` ×${g.qty}` : ""} (valía ${fmt(g.value * g.qty)}, costo ${fmt(g.it.cost * g.qty)}) · ${esc(a.name)}`);
+    for (const p of pays) if (p.holder) await logFeed(tx, a, "owner", "💳", `${esc(p.method)} de ${fmt(p.amount)} en ${no} a nombre de <b>${esc(p.holder.name)}</b>${p.holder.rel ? ` (${esc(p.holder.rel)})` : ""}${p.holder.doc ? ` · doc. ${esc(p.holder.doc)}` : ""} · la factura es de ${esc(client?.name ?? "mostrador")}`);
     for (const r of received) await logFeed(tx, a, "owner", "🔄", `Retoma en ${no}: <b>${esc(r.name)}</b> recibido por ${fmt(r.amount)} · ya está en inventario`);
     await allyDebts(tx, a, saleLines, (l) => l.qty, no, "Vendido");
     await allyBankPayments(tx, a, allPays, no);
@@ -368,7 +390,7 @@ const ALLY_BANK_TAG = "Cliente pagó directo a la cuenta de la tienda";
  * Si una transferencia entró a la cuenta de una tienda aliada (el banco escrito coincide con su cuenta o con su nombre),
  * ese dinero ya es de la tienda: se descuenta solo de lo que se le debe (pago registrado en su cartera).
  */
-async function allyBankPayments(tx: Db, a: Actor, pays: Payment[], no: string) {
+export async function allyBankPayments(tx: Db, a: Actor, pays: Payment[], no: string) {
   await tx.delete(allyMoves).where(and(eq(allyMoves.ref, no), eq(allyMoves.kind, "pago"), eq(allyMoves.by, "Sistema"), eq(allyMoves.method, "Transferencia")));
   const tr = pays.filter((p) => p.method === "Transferencia" && p.bank && norm(p.bank).length >= 3 && p.amount > 0);
   if (!tr.length) return;
@@ -474,12 +496,36 @@ const editLine = z.object({
   /** Solo se cambia en productos fuera de inventario (los del inventario se corrigen con una devolución). */
   qty: z.coerce.number().int().min(1).max(1000).optional(),
 });
+type PayIn = { method: string; amount: number; t?: number; bank?: string; ref?: string; holder?: Holder | null };
+/** Recalcula pagos, recargo, total y saldo pendiente de una venta a partir de sus líneas, descuento y pagos. */
+function settle(cfg: typeof settings.$inferSelect, prepaid: number, lines: SaleLine[], disc: number, pays: PayIn[]) {
+  const okMethods = new Set<string>([...METHODS, "Retoma", "Abono previo"]);
+  const isMoney = (m: string) => m !== "Retoma" && m !== "Abono previo";
+  const clean = pays.filter((p) => p.amount > 0).map((p) => {
+    if (!okMethods.has(p.method)) throw new AppError(`Forma de pago no válida: ${p.method}`, "invalid");
+    return p;
+  });
+  const total = saleNet({ lines, disc });
+  const paid = clean.reduce((x, p) => x + p.amount, 0);
+  const cashDue = total - prepaid - clean.filter((p) => !isMoney(p.method)).reduce((x, p) => x + p.amount, 0);
+  const moneySum = clean.filter((p) => isMoney(p.method)).reduce((x, p) => x + p.amount, 0);
+  // Si los pagos pasan del valor de los productos, lo que pasa es el recargo cobrado dentro de esos pagos (no se suma otra vez).
+  const over = moneySum - Math.max(0, cashDue);
+  const payments: Payment[] = clean.map((p) => {
+    const fee = over > 0 || !isMoney(p.method) ? 0 : feeFor(surchargeOf(cfg, p.method), p.amount);
+    return { method: p.method, amount: p.amount, ...(fee ? { fee } : {}), ...(p.t ? { t: p.t } : {}), ...(p.bank ? { bank: p.bank } : {}), ...(p.ref ? { ref: p.ref } : {}), ...(p.holder ? { holder: p.holder } : {}) };
+  });
+  const pending = Math.max(0, total - prepaid - paid);
+  const surcharge = over > 0 ? over : payments.reduce((x, p) => x + (p.fee ?? 0), 0);
+  const method = payments.length > 1 ? "Mixto" : payments[0]?.method ?? (prepaid ? "Abono previo" : "");
+  return { payments, pending, surcharge, method, total };
+}
 export const editSaleInput = z.object({
   date: z.coerce.number().int().min(Date.UTC(2020, 0, 1), "La fecha de la venta no es válida").optional(),
   notes: z.string().trim().max(500).optional(),
   disc: z.coerce.number().min(0, "El descuento va de 0 a 100").max(100, "El descuento va de 0 a 100").optional(),
   lines: z.array(editLine),
-  payments: z.array(z.object({ method: z.string().trim().min(1).max(40), amount: copField("el valor de cada pago", 0), t: z.coerce.number().int().optional(), bank: z.string().trim().max(40).default("") })).max(12),
+  payments: z.array(z.object({ method: z.string().trim().min(1).max(40), amount: copField("el valor de cada pago", 0), t: z.coerce.number().int().optional(), bank: z.string().trim().max(40).default(""), ...payExtra })).max(12),
 });
 
 /**
@@ -508,26 +554,8 @@ export async function editSale(db: Db, a: Actor, saleId: string, raw: unknown) {
     const now = Date.now();
     if (v.date && v.date > now + 18 * 3600_000) throw new AppError("La fecha de la venta no puede ser futura", "invalid");
     const t = v.date ? Math.min(v.date, now) : s.t;
-    const okMethods = new Set<string>([...METHODS, "Retoma", "Abono previo"]);
-    const isMoney = (m: string) => m !== "Retoma" && m !== "Abono previo";
-    const clean = v.payments.filter((p) => p.amount > 0).map((p) => {
-      if (!okMethods.has(p.method)) throw new AppError(`Forma de pago no válida: ${p.method}`, "invalid");
-      return p;
-    });
     const disc = v.disc ?? s.disc;
-    const total = saleNet({ lines, disc });
-    const paid = clean.reduce((x, p) => x + p.amount, 0);
-    const cashDue = total - s.prepaid - clean.filter((p) => !isMoney(p.method)).reduce((x, p) => x + p.amount, 0);
-    const moneySum = clean.filter((p) => isMoney(p.method)).reduce((x, p) => x + p.amount, 0);
-    // Si los pagos pasan del valor de los productos, lo que pasa es el recargo cobrado dentro de esos pagos (no se suma otra vez).
-    const over = moneySum - Math.max(0, cashDue);
-    const payments: Payment[] = clean.map((p) => {
-      const fee = over > 0 || !isMoney(p.method) ? 0 : feeFor(surchargeOf(cfg, p.method), p.amount);
-      return { method: p.method, amount: p.amount, ...(fee ? { fee } : {}), ...(p.t ? { t: p.t } : {}), ...(p.bank ? { bank: p.bank } : {}) };
-    });
-    const pending = Math.max(0, total - s.prepaid - paid);
-    const surcharge = over > 0 ? over : payments.reduce((x, p) => x + (p.fee ?? 0), 0);
-    const method = payments.length > 1 ? "Mixto" : payments[0]?.method ?? (s.prepaid ? "Abono previo" : "");
+    const { payments, pending, surcharge, method, total } = settle(cfg, s.prepaid, lines, disc, v.payments);
     await tx.update(sales).set({ lines, payments, disc, total, pending, surcharge, method, t, ...(v.notes !== undefined ? { notes: v.notes } : {}) }).where(eq(sales.id, saleId));
     await allyBankPayments(tx, a, payments, s.no);
     // Si cambió algo que afecta lo que se le debe a una tienda proveedora, se rehace su deuda de esta venta.
@@ -541,13 +569,65 @@ export async function editSale(db: Db, a: Actor, saleId: string, raw: unknown) {
       const d = diffText(o as never, l as never, { price: "precio", cost: "costo", warr: "garantía", serial: "IMEI/serie", serial2: "IMEI 2", qty: "cantidad", batt: "batería" }, (k, x) => (k === "price" || k === "cost" ? fmt(Number(x)) : x === "" || x == null ? "—" : String(x)));
       if (d.length) ch.push(`${esc(l.name)} (${d.join(", ")})`);
     });
-    const pk = (ps: Payment[]) => ps.map((p) => `${p.method}${p.bank ? " " + p.bank : ""} ${fmt(p.amount)}`).join(" + ") || "sin pagos";
+    const pk = (ps: Payment[]) => ps.map((p) => `${p.method}${p.bank ? " " + p.bank : ""}${p.holder ? ` (de ${p.holder.name})` : ""} ${fmt(p.amount)}`).join(" + ") || "sin pagos";
     if (pk(s.payments) !== pk(payments)) ch.push(`pagos: ${esc(pk(s.payments))} → ${esc(pk(payments))}`);
     if (s.disc !== disc) ch.push(`descuento ${+s.disc.toFixed(1)}% → ${+disc.toFixed(1)}%`);
     if (s.t !== t) ch.push(`fecha ${new Date(s.t).toLocaleDateString("es-CO")} → ${new Date(t).toLocaleDateString("es-CO")}`);
     if (v.notes !== undefined && v.notes !== s.notes) ch.push("observaciones");
     await logFeed(tx, a, "owner", "✏️", `Venta <b>${esc(s.no)}</b> corregida por ${esc(a.name)}: total ${fmt(s.total)} → ${fmt(total)}${pending ? ` · saldo pendiente ${fmt(pending)}` : ""}${ch.length ? " · cambios: " + ch.join("; ") : ""}`);
     return { total, pending };
+  });
+}
+
+const tradeEdit = z.object({
+  name: z.string().trim().min(2, "Escribe el modelo del equipo").max(200),
+  spec: z.string().trim().max(80).default(""),
+  color: z.string().trim().max(60).default(""),
+  cond: z.enum(CONDS),
+  serial: z.string().trim().max(40).default(""),
+  serial2: z.string().trim().max(40).default(""),
+  batt: z.preprocess((v) => (v === "" || v == null ? null : typeof v === "string" ? v.replace(/[%\s]/g, "") : v), z.coerce.number({ error: "La batería debe ser un número entre 0 y 100" }).int().min(0, "La batería va de 0 a 100").max(100, "La batería va de 0 a 100").nullable()).default(null),
+  sim: z.enum(["", "SIM", "eSIM"]).default(""),
+  /** Lo que se le reconoce al cliente por el equipo (descuenta del saldo de la venta). */
+  amount: copField("el valor de la retoma", 1),
+  notes: z.string().trim().max(500).default(""),
+});
+
+/**
+ * Edita con total libertad una retoma ya recibida en una venta: modelo, capacidad, color, condición, IMEI, batería, SIM, notas y valor.
+ * El valor también corrige el pago «Retoma» de la factura y el saldo pendiente. Quien puede hacer retomas o cambiar la configuración.
+ */
+export async function editTradeIn(db: Db, a: Actor, saleId: string, itemId: string, raw: unknown) {
+  if (!can(a, "tradein") && !can(a, "settings")) need(a, "tradein");
+  const v = tradeEdit.parse(raw);
+  const cfg = await getSettings(db);
+  return db.transaction(async (tx) => {
+    const [s] = await tx.select().from(sales).where(eq(sales.id, saleId)).for("update");
+    if (!s) throw new AppError("Venta no encontrada", "notfound");
+    const k = s.tradeins.findIndex((t) => t.item === itemId);
+    if (k < 0) throw new AppError("Esa retoma no pertenece a esta venta", "notfound");
+    const [it] = await tx.select().from(items).where(eq(items.id, itemId)).for("update");
+    if (!it) throw new AppError("El equipo de la retoma ya no existe", "notfound");
+    const old = s.tradeins[k];
+    const serial = v.serial.replace(/\s+/g, ""), serial2 = v.serial2.replace(/\s+/g, "");
+    // Pago «Retoma» de la factura: el de esta retoma (si hay uno por retoma) o, si no cuadran, el primero.
+    const pays: PayIn[] = s.payments.map((p) => ({ ...p }));
+    const idx = pays.flatMap((p, i) => (p.method === "Retoma" ? [i] : []));
+    if (idx.length === s.tradeins.length) pays[idx[k]].amount = v.amount;
+    else if (idx.length) pays[idx[0]].amount = Math.max(0, pays[idx[0]].amount + v.amount - old.amount);
+    else pays.unshift({ method: "Retoma", amount: v.amount });
+    const retomas = pays.filter((p) => p.method === "Retoma").reduce((x, p) => x + p.amount, 0);
+    if (retomas > saleNet(s) - s.prepaid) throw new AppError(`Las retomas (${fmt(retomas)}) superan lo que se debe de la venta (${fmt(saleNet(s) - s.prepaid)}). Baja el valor o corrige antes los precios de la venta.`, "invalid");
+    const r = settle(cfg, s.prepaid, s.lines, s.disc, pays);
+    const before = { name: it.name, spec: it.spec, color: it.color, cond: it.cond, serial: it.serial, serial2: it.serial2, batt: it.batt, sim: it.sim, notes: it.notes, cost: it.cost };
+    const after = { name: v.name, spec: v.spec, color: v.color, cond: v.cond, serial, serial2, batt: v.batt, sim: v.sim, notes: v.notes, cost: v.amount };
+    const ch = diffText(before, after, { name: "modelo", spec: "capacidad", color: "color", cond: "condición", serial: "IMEI/serie", serial2: "IMEI 2", batt: "batería", sim: "SIM", notes: "notas", cost: "valor" }, (key, x) => (key === "cost" ? fmt(Number(x)) : x === "" || x == null ? "—" : String(x)));
+    await tx.update(items).set(after).where(eq(items.id, itemId));
+    const tradeins = s.tradeins.map((t, i) => (i === k ? { item: itemId, name: uname({ name: v.name, spec: v.spec }), serial, cond: v.cond, amount: v.amount } : t));
+    await tx.update(sales).set({ tradeins, payments: r.payments, pending: r.pending, surcharge: r.surcharge, method: r.method, total: r.total }).where(eq(sales.id, saleId));
+    if (ch.length) await addEvent(tx, itemId, a, "Retoma editada", `${s.no} · ${ch.join(", ")}`, "warn");
+    await logFeed(tx, a, "owner", "🔄", `Retoma de <b>${esc(s.no)}</b> editada por ${esc(a.name)}: <b>${esc(uname({ name: v.name, spec: v.spec }))}</b>${ch.length ? " · " + ch.join("; ") : " (sin cambios)"}${r.pending !== s.pending ? ` · saldo pendiente ${fmt(s.pending)} → ${fmt(r.pending)}` : ""}`);
+    return { pending: r.pending };
   });
 }
 

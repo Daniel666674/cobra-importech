@@ -44,11 +44,13 @@ export default async function PorCobrar({ searchParams }: PageProps<"/cobrar">) 
               const d = daysAgo(s.t);
               return (
                 <tr key={s.id}>
-                  <td><Link className="font-semibold hover:underline" href={`/ventas/${s.id}`}>{s.no}</Link><div className="note">{fdatey(s.t)} · hace {d} d</div></td>
+                  <td><Link className="font-semibold hover:underline" href={`/ventas/${s.id}`}>{s.no}</Link><div className="note">{fdatey(s.t)} · hace {d} d</div>
+                    {s.payments.filter((p) => p.method !== "Retoma").length > 0 && <div className="note mt-0.5">Ya pagó: {s.payments.filter((p) => p.method !== "Retoma").map((p) => `${fmt(p.amount)} ${p.method}${p.holder ? ` (de ${p.holder.name})` : ""}${p.t ? " · " + fdatey(p.t) : ""}`).join(" · ")}</div>}
+                    {s.payments.some((p) => p.holder) && <Chip tone="info">{s.payments.find((p) => p.holder)!.method} a nombre de {s.payments.find((p) => p.holder)!.holder!.name}</Chip>}</td>
                   <td>{c ? <><Link href={`/clientes/${c.id}`} className="hover:underline">{c.name}</Link><div className="note">{c.phone}</div></> : <span className="note">Mostrador</span>}{c?.phone && <a className="btn sm mt-1" target="_blank" rel="noopener noreferrer" href={waLink(c.phone, `Hola ${c.name.split(" ")[0]}, te recordamos que tienes un saldo pendiente de ${fmt(s.pending)} de tu compra ${s.no} en ${cfg.name}.`)}>💬 Recordar</a>}</td>
                   <td className="num">{fmt(s.total)}</td>
                   <td className="num"><b>{fmt(s.pending)}</b> {d > 30 && <Chip tone="bad">+30 d</Chip>}</td>
-                  <td><PayPending id={s.id} pending={s.pending} methods={methods} /></td>
+                  <td><PayPending id={s.id} pending={s.pending} methods={methods} banks={cfg.banks} /></td>
                 </tr>);
             })}</tbody></table>
         )}

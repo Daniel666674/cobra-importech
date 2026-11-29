@@ -4,6 +4,8 @@ import { getDb } from "@/db";
 import { items, settings } from "@/db/schema";
 import { logout } from "@/app/actions/auth";
 import { Nav, type NavItem } from "@/components/nav";
+import { CommandPalette, SearchButton } from "@/components/command-palette";
+import { DraftReminder } from "@/components/draft-reminder";
 import { hasPerm } from "@/server/auth";
 import { requireMe } from "@/server/session";
 import { initials } from "@/lib/format";
@@ -52,6 +54,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     <div className="min-h-screen lg:grid lg:grid-cols-[236px_1fr]">
       <aside className="no-print hidden lg:flex flex-col gap-4 border-r border-line bg-card p-4 sticky top-0 h-screen overflow-y-auto">
         {brand}
+        <SearchButton className="w-full !justify-start" />
         <Nav items={nav} />
         <div className="mt-auto flex items-center gap-2.5 border-t border-line pt-3">
           <span className="grid h-8 w-8 place-items-center rounded-full bg-brand text-white text-[11px] font-bold">{initials(me.name)}</span>
@@ -74,9 +77,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             </div>
           </details>
           {brand}
-          <span aria-hidden />
+          <SearchButton className="justify-self-end" />
         </header>
-        <main className="mx-auto max-w-[1180px] p-4 lg:p-7">{children}</main>
+        <main className="mx-auto max-w-[1180px] p-4 lg:p-7">
+          {hasPerm(me, "sell") && <DraftReminder userId={me.id} />}
+          {children}
+        </main>
+        <CommandPalette nav={nav.map(({ href, label, icon }) => ({ href, label, icon }))} />
       </div>
     </div>
   );
