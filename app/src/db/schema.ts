@@ -17,7 +17,14 @@ const ms = (name: string) => bigint(name, { mode: "number" });
 
 /** amount = parte del total de la venta; fee = recargo de esa forma de pago (Addi, Vanti, crédito…). */
 /** `t`: cuándo entró ese dinero (pagos de saldos pendientes que llegan después de la venta). */
-export type Payment = { method: string; amount: number; fee?: number; t?: number; /** Banco al que entró una transferencia. */ bank?: string };
+export type Payment = {
+  method: string; amount: number; fee?: number; t?: number;
+  /** Banco al que entró una transferencia. */ bank?: string;
+  /** Referencia o nota del pago (nº de aprobación, comprobante de la transferencia…). */ ref?: string;
+  /** Titular de la financiación (Addi, Vanti…) cuando no es la misma persona de la factura. */ holder?: Holder;
+};
+/** Persona a cuyo nombre está la financiación (Addi, Vanti) o el pago, si no es quien figura en la factura. */
+export type Holder = { name: string; doc: string; rel: string; phone?: string };
 export type SaleLine = {
   item: string;
   name: string;
@@ -37,6 +44,9 @@ export type SaleLine = {
   sim?: string;
   /** Nombre de la tienda de donde se consiguió el producto (productos fuera de inventario). Solo uso interno. */
   supplier?: string;
+  /** Obsequio: sale del inventario pero figura en $0 en la factura. `giftValue` = lo que valía. */
+  gift?: boolean;
+  giftValue?: number;
 };
 /** Revisión del equipo (qué funciona y qué no, bloqueos, región, garantía de Apple). */
 export type Inspection = {

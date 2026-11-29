@@ -1,4 +1,4 @@
-import type { SaleLine } from "@/db/schema";
+import type { Payment, SaleLine } from "@/db/schema";
 import { DAY } from "./format";
 import { saleNet, saleVoid } from "./sales";
 
@@ -42,7 +42,7 @@ export function presetRange(key: string, now = Date.now()): { desde: string; has
   }
 }
 
-type SaleLike = { branch?: string; t: number; by: string; method: string; payments: { method: string }[]; lines: SaleLine[]; disc: number; client: string | null; pending: number; mode: string; no: string; notes: string };
+type SaleLike = { branch?: string; t: number; by: string; method: string; payments: Pick<Payment, "method" | "holder" | "ref">[]; lines: SaleLine[]; disc: number; client: string | null; pending: number; mode: string; no: string; notes: string };
 export type FilterCtx = { itemCat: Map<string, string>; clientText: Map<string, string> };
 
 export const lineCat = (l: SaleLine, ctx: FilterCtx) => ctx.itemCat.get(l.item) ?? "Otros";
@@ -63,7 +63,7 @@ export function matchSale(s: SaleLike, f: SaleFilters, ctx: FilterCtx): boolean 
     if (f.estado === "pagada" && (v || s.pending > 0 || s.mode === "historico")) return false;
     if (f.estado === "historica" && s.mode !== "historico") return false;
   }
-  if (f.q && !`${s.no} ${ctx.clientText.get(s.client ?? "") ?? ""} ${s.lines.map((l) => l.name + l.serial + (l.supplier ?? "")).join(" ")}`.toLowerCase().includes(f.q)) return false;
+  if (f.q && !`${s.no} ${ctx.clientText.get(s.client ?? "") ?? ""} ${s.lines.map((l) => l.name + l.serial + (l.supplier ?? "") + (l.gift ? " obsequio regalo" : "")).join(" ")} ${s.payments.map((p) => `${p.holder?.name ?? ""} ${p.holder?.doc ?? ""} ${p.holder?.rel ?? ""} ${p.ref ?? ""}`).join(" ")}`.toLowerCase().includes(f.q)) return false;
   return true;
 }
 

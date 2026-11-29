@@ -31,6 +31,7 @@ export default async function Venta({ searchParams }: PageProps<"/venta">) {
         quoteCfg={{ rates: cfg.tradeRates, deds: cfg.tradeDeds }}
         cats={activeCatNames(catDefs(cfg.categories))}
         allies={al}
+        userId={me.id}
         start={{ item: one("item"), mode: one("mode") === "apartado" ? "apartado" : "contado", hold: holdId }}
       />
     </>

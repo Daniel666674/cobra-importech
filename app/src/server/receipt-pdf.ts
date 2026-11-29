@@ -102,7 +102,7 @@ export async function buildReceiptPdf(s: Sale, cfg: Cfg, client: Client | null, 
   heads();
   s.lines.forEach((l, i) => {
     const dl = wrap(l.name, bold, 9, 156);
-    const sub = [l.color, l.cond, l.sim, l.batt != null ? `Bateria ${l.batt}%` : ""].filter(Boolean).join(" - ");
+    const sub = [l.gift ? `OBSEQUIO${l.giftValue ? ` (valor comercial ${fmt(l.giftValue * l.qty)})` : ""}` : "", l.color, l.cond, l.sim, l.batt != null ? `Bateria ${l.batt}%` : ""].filter(Boolean).join(" - ");
     const sl = wrap(sub, font, 7.5, 156);
     const ser = [l.serial || "-", l.serial2 || ""].filter(Boolean);
     const rowH = Math.max(dl.length * 11 + sl.length * 9, ser.length * 10) + 14;
@@ -140,7 +140,7 @@ export async function buildReceiptPdf(s: Sale, cfg: Cfg, client: Client | null, 
   rowsT.push(["TOTAL", fmt(s.total), true]);
   if (holdPaid > 0) rowsT.push([`Abonos del apartado (${s.holdPays!.length})`, fmt(holdPaid)]);
   if ((s.surcharge ?? 0) > 0) rowsT.push(["Recargo por forma de pago", fmt(s.surcharge)]);
-  for (const p of pays) rowsT.push([`${p.method}${p.bank ? " - " + p.bank : ""}${p.fee ? ` (incl. recargo ${fmt(p.fee)})` : ""}`, fmt(p.amount + (p.fee ?? 0))]);
+  for (const p of pays) rowsT.push([`${p.method}${p.bank ? " - " + p.bank : ""}${p.holder ? ` a nombre de ${p.holder.name}${p.holder.rel ? ` (${p.holder.rel})` : ""}` : ""}${p.fee ? ` (incl. recargo ${fmt(p.fee)})` : ""}`, fmt(p.amount + (p.fee ?? 0))]);
   rowsT.push(["Total pagado", fmt(paidNow)]);
   if (s.pending > 0) rowsT.push(["Saldo pendiente", fmt(s.pending)]);
   const terms = (cfg.warrTerms?.length ? cfg.warrTerms : WARR_TERMS).flatMap((t) => wrap(t, font, 7.5, 255).map((ln, k) => (k === 0 ? "- " : "  ") + ln));

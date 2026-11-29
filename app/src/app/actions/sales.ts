@@ -2,7 +2,7 @@
 import { after } from "next/server";
 import { act } from "@/server/act";
 import { payPending } from "@/server/caja";
-import { addAbono, createHold, createSale, deleteAllSales, deleteSale, editSale, extendHold, renameSale, refundSale, releaseHold } from "@/server/sales";
+import { addAbono, createHold, createSale, deleteAllSales, deleteSale, editSale, editTradeIn, extendHold, renameSale, refundSale, releaseHold } from "@/server/sales";
 import { settings } from "@/db/schema";
 import { AppError, need } from "@/server/core";
 import { mailConfigured, sendReceiptEmail } from "@/server/mail";
@@ -66,6 +66,10 @@ export async function renameSaleAction(id: string, no: string) {
 export async function editSaleAction(id: string, data: unknown) {
   return act((db, a) => editSale(db, a, id, data), P);
 }
-export async function payPendingAction(id: string, amount: string, method: string) {
-  return act((db, a) => payPending(db, a, id, { amount, method }), [...P, "/cobrar", "/caja"]);
+export async function payPendingAction(id: string, data: unknown) {
+  return act((db, a) => payPending(db, a, id, data), [...P, "/cobrar", "/caja"]);
+}
+
+export async function editTradeInAction(saleId: string, itemId: string, data: unknown) {
+  return act((db, a) => editTradeIn(db, a, saleId, itemId, data), [...P, "/retomas", "/cobrar", "/caja"]);
 }
