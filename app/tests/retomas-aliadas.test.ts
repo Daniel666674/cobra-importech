@@ -221,3 +221,19 @@ describe("transferencia al banco de una tienda aliada", () => {
     expect((await db.select().from(allyMoves).where(eq(allyMoves.ally, id))).filter((m) => m.kind === "pago" && m.ref === s.no)).toHaveLength(0);
   });
 });
+
+describe("descuento del proveedor en la cartera de una aliada", () => {
+  it("baja el saldo sin sacar dinero de la caja y no puede pasar de lo que se debe", async () => {
+    const { cajaDay, bogotaToday } = await import("@/server/caja");
+    const { allies } = await import("@/db/schema");
+    await db.insert(allies).values({ id: "A-desc", name: "Tienda Descuento", contact: "", phone: "", doc: "", mode: "consignacion", notes: "", active: true, t: Date.now(), terms: 0, bank: "", due: null });
+    const ally = { id: "A-desc" };
+    await db.insert(allyMoves).values({ ally: ally.id, t: Date.now(), kind: "deuda", amount: 500_000, ref: "T-1", detail: "x", by: "t" });
+    const before = (await cajaDay(db, bogotaToday())).outs.length;
+    const bal0 = 500_000;
+    await expect(payAlly(db, owner, ally.id, { amount: bal0 + 1, method: "Descuento" })).rejects.toThrow(/no puede superar/);
+    const r = await payAlly(db, owner, ally.id, { amount: 100_000, method: "Descuento", note: "pronto pago" });
+    expect(r.balance).toBe(bal0 - 100_000);
+    expect((await cajaDay(db, bogotaToday())).outs.length).toBe(before);
+  });
+});
