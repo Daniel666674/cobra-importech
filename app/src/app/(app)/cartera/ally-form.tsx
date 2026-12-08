@@ -1,7 +1,7 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
-import { payAllyAction, saveAllyAction, voidAllyPayAction } from "@/app/actions/allies";
+import { addAllyDebtAction, payAllyAction, saveAllyAction, voidAllyPayAction } from "@/app/actions/allies";
 import { PAY_METHODS } from "@/lib/cartera";
 import { fmt } from "@/lib/format";
 import { DateField, fromYmd, toYmd } from "@/components/date-field";
@@ -97,9 +97,41 @@ export function VoidPay({ id, no }: { id: number; no: string }) {
   const [busy, start] = useTransition();
   return (
     <button className="btn sm mt-1 !py-0.5 !text-[11.5px]" disabled={busy} onClick={() => {
-      const why = prompt(`¿Por qué se anula ${no}? (queda en la historia)`, "");
+      const why = prompt(`¿Por qué se anula ${no || "esta deuda"}? (queda en la historia)`, "");
       if (!why) return;
       start(async () => { const r = await voidAllyPayAction(id, why); if (!r.ok) alert(r.error); router.refresh(); });
     }}>Anular</button>
+  );
+}
+
+/** Agregar a la cuenta un producto de meses atrás que ya se vendió (sin meterlo al inventario). */
+export function AddDebt({ id }: { id: string }) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [v, setV] = useState({ product: "", serial: "", amount: "", date: null as number | null, note: "" });
+  const [msg, setMsg] = useState<{ ok: boolean; t: string } | null>(null);
+  const [busy, start] = useTransition();
+  if (!open) return <button className="btn" onClick={() => setOpen(true)}>➕ Agregar un producto anterior a la cuenta</button>;
+  return (
+    <div className="space-y-2">
+      <p className="note">Para un producto de meses atrás que <b>ya se vendió</b>: no entra al inventario, solo suma a lo que se le debe. Luego registras los abonos con su fecha en «Registrar pago».</p>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <div className="sm:col-span-2"><label className="lb" htmlFor="debt-product">Producto</label><input id="debt-product" value={v.product} onChange={(e) => setV({ ...v, product: e.target.value })} placeholder="Ej. iPhone 14 Pro 128 GB negro" /></div>
+        <div><label className="lb" htmlFor="debt-serial">IMEI / serial (opcional)</label><input id="debt-serial" className="mono" value={v.serial} onChange={(e) => setV({ ...v, serial: e.target.value })} /></div>
+        <div><label className="lb" htmlFor="debt-amount">Lo que se le debe por él (COP)</label><MoneyInput id="debt-amount" value={v.amount} onChange={(x) => setV({ ...v, amount: x })} /></div>
+        <DateField id="debt-date" label="Fecha en que se recibió / vendió" value={v.date} maxDays={0} onChange={(t) => setV({ ...v, date: t })} quick={[["Hoy", 0], ["Hace 1 mes", -30], ["Hace 3 meses", -90]]} clearable hint="Vacío = hoy" />
+        <div><label className="lb" htmlFor="debt-note">Nota (opcional)</label><input id="debt-note" value={v.note} onChange={(e) => setV({ ...v, note: e.target.value })} /></div>
+      </div>
+      <div className="flex gap-2">
+        <button className="btn primary" disabled={busy || v.product.trim().length < 2 || !(+v.amount > 0)} onClick={() => start(async () => {
+          const r = await addAllyDebtAction(id, { product: v.product, serial: v.serial, amount: v.amount, note: v.note, ...(v.date ? { t: v.date } : {}) });
+          if (!r.ok) return setMsg({ ok: false, t: r.error });
+          setMsg({ ok: true, t: `Agregado. Saldo por pagar: ${fmt(r.data.balance)}` });
+          setV({ product: "", serial: "", amount: "", date: null, note: "" }); router.refresh();
+        })}>{busy ? "Guardando…" : "Agregar a la cuenta"}</button>
+        <button className="btn" onClick={() => { setOpen(false); setMsg(null); }}>Cerrar</button>
+      </div>
+      {msg && <p role="status" className={`chip ${msg.ok ? "ok" : "bad"} !rounded-md !whitespace-normal`}>{msg.t}</p>}
+    </div>
   );
 }

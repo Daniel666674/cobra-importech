@@ -47,7 +47,7 @@ export const payInput = z.object({
   ref: z.string().trim().max(60).default(""),
   note: z.string().trim().max(200).default(""),
   /** Fecha del pago (puede ser anterior: pagos que se registran después). */
-  t: z.coerce.number().int().min(Date.UTC(2020, 0, 1)).max(Date.now() + 86_400_000).optional(),
+  t: z.coerce.number().int().min(Date.UTC(2020, 0, 1)).optional().refine((x) => x == null || x <= Date.now() + 86_400_000, "La fecha del pago no puede ser futura"),
   /** Pagar más de lo que se debe deja un anticipo (saldo a favor) que se cruza con las próximas deudas. */
   advance: z.boolean().default(false),
 });
@@ -74,15 +74,45 @@ export async function payAlly(db: Db, a: Actor, allyId: string, raw: unknown) {
   });
 }
 
+export const debtInput = z.object({
+  product: z.string().trim().min(2, "Escribe qué producto es").max(200),
+  serial: z.string().trim().max(40).default(""),
+  /** Lo que se le debe a la tienda por ese producto (su costo). */
+  amount: copField("lo que se le debe a la tienda", 1),
+  /** Cuándo se recibió/vendió (puede ser de meses atrás; cuenta para la edad de la deuda). */
+  t: z.coerce.number().int().min(Date.UTC(2020, 0, 1), "La fecha no es válida").optional().refine((x) => x == null || x <= Date.now() + 86_400_000, "La fecha no puede ser futura"),
+  note: z.string().trim().max(200).default(""),
+});
+
+/**
+ * Agrega a la cuenta de una aliada una deuda de un producto de meses atrás que ya se vendió: no toca el inventario,
+ * solo la cartera (así salen bien el saldo, la edad de la deuda y los abonos que se registren después).
+ */
+export async function addAllyDebt(db: Db, a: Actor, allyId: string, raw: unknown) {
+  need(a, "purchase");
+  const v = debtInput.parse(raw);
+  return db.transaction(async (tx) => {
+    const [x] = await tx.select().from(allies).where(eq(allies.id, allyId)).for("update");
+    if (!x) throw new AppError("Tienda aliada no encontrada", "notfound");
+    const detail = ["Producto anterior (sin inventario): " + v.product + (v.serial ? ` · ${v.serial}` : ""), v.note].filter(Boolean).join(" · ");
+    await tx.insert(allyMoves).values({ ally: allyId, t: v.t ?? Date.now(), kind: "deuda", amount: v.amount, ref: MANUAL_REF, detail, by: a.name });
+    const bal = balanceOf(await tx.select().from(allyMoves).where(eq(allyMoves.ally, allyId)));
+    await logFeed(tx, a, "owner", "📒", `Deuda agregada a <b>${esc(x.name)}</b>: ${esc(v.product)} por ${fmt(v.amount)}${v.t ? ` (del ${new Date(v.t).toLocaleDateString("es-CO")})` : ""} · saldo ${fmt(bal)} · ${esc(a.name)}`);
+    return { balance: bal };
+  });
+}
+/** Marca las deudas escritas a mano (sin venta ni producto en el inventario). */
+export const MANUAL_REF = "Manual";
+
 /** Anula un pago mal registrado (solo la propietaria). Queda en la historia tachado y deja de contar. */
 export async function voidAllyPay(db: Db, a: Actor, moveId: number, reason: string) {
   need(a, "purchase");
   if (!a.perms.includes("approve")) throw new AppError("Solo la propietaria puede anular pagos", "forbidden");
   const why = z.string().trim().min(3, "Escribe el motivo de la anulación").max(200).parse(reason);
   const [m] = await db.select().from(allyMoves).where(eq(allyMoves.id, moveId));
-  if (!m || m.kind !== "pago" || m.voided) throw new AppError("Pago no encontrado o ya anulado", "conflict");
+  if (!m || (m.kind !== "pago" && !(m.kind === "deuda" && m.ref === MANUAL_REF)) || m.voided) throw new AppError("Movimiento no encontrado o ya anulado", "conflict");
   await db.update(allyMoves).set({ voided: true, detail: `${m.detail} · ANULADO: ${why}` }).where(eq(allyMoves.id, moveId));
-  await logFeed(db, a, "owner", "↩️", `Pago ${m.no} anulado (${fmt(m.amount)}): ${esc(why)} · ${esc(a.name)}`);
+  await logFeed(db, a, "owner", "↩️", `${m.kind === "pago" ? "Pago " + m.no : "Deuda manual"} anulado (${fmt(m.amount)}): ${esc(why)} · ${esc(a.name)}`);
 }
 
 const endOfDay = (t: number) => { const d = new Date(t); d.setHours(23, 59, 59, 999); return d.getTime(); };
