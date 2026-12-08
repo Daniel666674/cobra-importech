@@ -5,7 +5,7 @@ import { allies, allyMoves, items, sales } from "@/db/schema";
 import { fmt } from "@/lib/format";
 import { uname } from "@/lib/items";
 import { lineNet } from "@/lib/sales";
-import { PAY_METHODS } from "@/lib/cartera";
+import { NON_CASH_METHODS, PAY_METHODS } from "@/lib/cartera";
 import { AppError, copField, esc, logFeed, need, nextCounter, type Actor } from "./core";
 
 export const ALLY_MODES = { consignacion: "Se le paga cuando se vende (consignación)", compra: "Se le debe desde que se recibe (compra)" } as const;
@@ -64,11 +64,12 @@ export async function payAlly(db: Db, a: Actor, allyId: string, raw: unknown) {
     if (!x) throw new AppError("Tienda aliada no encontrada", "notfound");
     const bal = balanceOf(await tx.select().from(allyMoves).where(eq(allyMoves.ally, allyId)));
     const over = v.amount - Math.max(0, bal);
+    if (v.method === "Descuento" && (over > 0 || bal <= 0)) throw new AppError(`Un descuento no puede superar lo que se le debe a la tienda (${fmt(Math.max(0, bal))})`, "invalid");
     if (over > 0 && !v.advance) throw new AppError(`El pago supera lo que se le debe (${fmt(Math.max(0, bal))}). Marca «Es un anticipo» para dejar ${fmt(over)} a favor de la tienda.`, "invalid");
     const no = "CE-" + String(await nextCounter(tx, "egreso")).padStart(4, "0");
-    const kind = bal <= 0 ? "Anticipo" : over > 0 ? `Abono ${fmt(bal)} + anticipo ${fmt(over)}` : v.amount === bal ? "Pago total" : "Abono";
+    const kind = v.method === "Descuento" ? `Descuento de ${fmt(v.amount)} (sin salida de dinero)` : bal <= 0 ? "Anticipo" : over > 0 ? `Abono ${fmt(bal)} + anticipo ${fmt(over)}` : v.amount === bal ? "Pago total" : "Abono";
     await tx.insert(allyMoves).values({ ally: allyId, t: v.t ?? Date.now(), kind: "pago", amount: v.amount, ref: v.ref, detail: [kind, v.note].filter(Boolean).join(" · "), by: a.name, method: v.method, no });
-    await logFeed(tx, a, "owner", "💸", `${kind} a <b>${esc(x.name)}</b>: ${fmt(v.amount)} · ${esc(v.method)} · ${no} · ${esc(a.name)}`);
+    await logFeed(tx, a, "owner", "💸", `${kind} ${v.method === "Descuento" ? "de" : "a"} <b>${esc(x.name)}</b>: ${fmt(v.amount)} · ${esc(v.method)} · ${no} · ${esc(a.name)}`);
     return { no, balance: bal - v.amount };
   });
 }

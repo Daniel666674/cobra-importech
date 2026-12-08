@@ -2,6 +2,7 @@ import { and, desc, eq, gte, lt } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "@/db";
 import { allies, allyMoves, cashCloses, cashMoves, items, sales, type Payment } from "@/db/schema";
+import { NON_CASH_METHODS } from "@/lib/cartera";
 import { METHODS, feeFor, surchargeOf } from "@/lib/catalog";
 import { DAY, fmt } from "@/lib/format";
 import { saleVoid } from "@/lib/sales";
@@ -49,7 +50,7 @@ export async function cajaDay(db: Db, ymd: string) {
   for (const m of extra.filter((x) => x.kind === "ingreso")) ins.push({ when: m.t, method: m.method, amount: m.amount, ref: `#${m.id}`, what: m.concept || "Ingreso", href: "" });
   const outs = [
     ...extra.filter((x) => x.kind !== "ingreso").map((m) => ({ when: m.t, method: m.method, amount: m.amount, what: `${m.kind === "gasto" ? "Gasto" : "Retiro"}: ${m.concept}`, id: m.id })),
-    ...allyPays.map(({ m, a }) => ({ when: m.t, method: m.method, amount: m.amount, what: `Pago a tienda aliada ${a}`, id: 0 })),
+    ...allyPays.filter(({ m }) => !NON_CASH_METHODS.includes(m.method)).map(({ m, a }) => ({ when: m.t, method: m.method, amount: m.amount, what: `Pago a tienda aliada ${a}`, id: 0 })),
   ];
   ins.sort((a, b) => a.when - b.when);
   const byMethod = new Map<string, { in: number; out: number }>();

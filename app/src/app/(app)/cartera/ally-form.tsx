@@ -72,11 +72,12 @@ export function PayAlly({ id, balance, advance = 0 }: { id: string; balance: num
         <DateField id="pay-date" label="Fecha del pago" value={fromYmd(v.date)} maxDays={0} onChange={(t) => setV({ ...v, date: toYmd(t ?? Date.now()) })} quick={[["Hoy", 0], ["Ayer", -1]]} />
         <div className="sm:col-span-2"><label className="lb" htmlFor="pay-note">Nota</label><input id="pay-note" value={v.note} onChange={(e) => setV({ ...v, note: e.target.value })} placeholder="Ej. liquidación quincena, anticipo para mercancía" /></div>
       </div>
-      {needsAdv && (
+      {v.method === "Descuento" && <p className="note rounded-md bg-gray-bg p-2">🏷️ <b>Descuento del proveedor</b>: baja lo que se le debe a la tienda sin que salga dinero de la caja. Pon el valor descontado y, en la nota, el motivo (por ejemplo «descuento por pronto pago»).</p>}
+      {needsAdv && v.method !== "Descuento" && (
         <label className="flex items-start gap-2 rounded-md bg-amber-bg/50 p-2 text-[13px]"><input type="checkbox" className="!w-auto mt-0.5" checked={adv} onChange={(e) => setAdv(e.target.checked)} />
           <span>Es un <b>anticipo</b>: {balance > 0 ? <>{fmt(balance)} pagan el saldo y </> : null}<b>{fmt(over)}</b> quedan a favor de la tienda y se descuentan solos de lo que se le deba después.</span></label>
       )}
-      <button className="btn primary" disabled={busy || !(amt > 0) || (needsAdv && !adv)} onClick={() => start(async () => {
+      <button className="btn primary" disabled={busy || !(amt > 0) || (needsAdv && !adv) || (v.method === "Descuento" && over > 0)} onClick={() => start(async () => {
         const [y, m, d] = v.date.split("-").map(Number);
         const t = v.date === today ? undefined : new Date(y, m - 1, d, 12).getTime();
         const r = await payAllyAction(id, { amount: amt, method: v.method, ref: v.ref, note: v.note, t, advance: needsAdv && adv });
@@ -84,7 +85,7 @@ export function PayAlly({ id, balance, advance = 0 }: { id: string; balance: num
         const b = r.data.balance;
         setMsg({ ok: true, t: `${r.data.no} registrado. ${b > 0 ? `Saldo pendiente: ${fmt(b)}` : b < 0 ? `Anticipo a favor: ${fmt(-b)}` : "Cuenta al día."}` });
         setV({ ...v, amount: "", ref: "", note: "" }); setAdv(false); router.refresh();
-      })}>{needsAdv ? "Registrar pago con anticipo" : balance > 0 ? "Registrar pago" : "Registrar anticipo"}</button>
+      })}>{v.method === "Descuento" ? "Registrar descuento" : needsAdv ? "Registrar pago con anticipo" : balance > 0 ? "Registrar pago" : "Registrar anticipo"}</button>
       {msg && <p role="status" className={`chip ${msg.ok ? "ok" : "bad"} !rounded-md !whitespace-normal`}>{msg.t}</p>}
     </div>
   );
