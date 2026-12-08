@@ -237,3 +237,28 @@ describe("descuento del proveedor en la cartera de una aliada", () => {
     expect((await cajaDay(db, bogotaToday())).outs.length).toBe(before);
   });
 });
+
+describe("producto anterior agregado a mano a la cuenta de una aliada", () => {
+  it("suma la deuda con su fecha, sin tocar el inventario; luego se abona y se puede anular", async () => {
+    const { allies } = await import("@/db/schema");
+    const { addAllyDebt, voidAllyPay } = await import("@/server/allies");
+    await db.insert(allies).values({ id: "A-ant", name: "Proveedor Antiguo", contact: "", phone: "", doc: "", mode: "consignacion", notes: "", active: true, t: Date.now(), terms: 30, bank: "", due: null });
+    const nItems = (await db.select().from(items)).length;
+    const hace3m = Date.now() - 90 * 86_400_000;
+    const r = await addAllyDebt(db, owner, "A-ant", { product: "iPhone 14 Pro 128 GB", serial: "35111", amount: 3_000_000, t: hace3m });
+    expect(r.balance).toBe(3_000_000);
+    expect((await db.select().from(items)).length).toBe(nItems);
+    const pay = await payAlly(db, owner, "A-ant", { amount: 1_000_000, method: "Efectivo", t: hace3m + 30 * 86_400_000 });
+    expect(pay.balance).toBe(2_000_000);
+    const d = await allyDetail(db, "A-ant");
+    expect(d!.summary.balance).toBe(2_000_000);
+    expect(d!.summary.age.overdue).toBeGreaterThan(0); // deuda de 3 meses con plazo de 30 días
+    await expect(addAllyDebt(db, seller, "A-ant", { product: "x1", amount: 5 })).rejects.toThrow(/permiso/);
+    await expect(addAllyDebt(db, owner, "A-ant", { product: "iPhone", amount: 5, t: Date.now() + 9 * 86_400_000 })).rejects.toThrow(/futura/);
+    const debt = (await db.select().from(allyMoves).where(eq(allyMoves.ally, "A-ant"))).find((m) => m.kind === "deuda")!;
+    await voidAllyPay(db, owner, debt.id, "error de captura");
+    const after = (await allyDetail(db, "A-ant"))!.summary;
+    expect(after.balance).toBe(0);
+    expect(after.advance).toBe(1_000_000); // el abono ya hecho queda a favor al anular la deuda
+  });
+});

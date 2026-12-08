@@ -5,7 +5,7 @@ import { Empty, PageHeader, StatusChip } from "@/components/ui";
 import { fdatey, fmt } from "@/lib/format";
 import { ALLY_MODES, allyDetail } from "@/server/allies";
 import { requireMe } from "@/server/session";
-import { AllyForm, PayAlly, VoidPay } from "../ally-form";
+import { AddDebt, AllyForm, PayAlly, VoidPay } from "../ally-form";
 
 export const dynamic = "force-dynamic";
 
@@ -51,6 +51,7 @@ export default async function Aliada({ params }: PageProps<"/cartera/[id]">) {
         </div>
         <div className="space-y-4">
           <div className="card p-4"><h2 className="font-semibold mb-1">Registrar pago o anticipo</h2><p className="note mb-3">Puedes registrar varios. Lo que pase del saldo queda como anticipo y se cruza solo con lo que se le deba después.</p><PayAlly id={x.id} balance={s.balance} advance={s.advance} /></div>
+          <div className="card p-4"><h2 className="font-semibold mb-1">Agregar un producto anterior</h2><AddDebt id={x.id} /></div>
           <div className="card overflow-x-auto">
             <h2 className="p-4 pb-2 font-semibold">Movimientos de la cuenta</h2>
             <div className="grid grid-cols-4 gap-2 px-4 pb-2 text-center text-[11.5px]">{([["0–30", s.age.d0_30], ["31–60", s.age.d31_60], ["61–90", s.age.d61_90], ["+90", s.age.d90]] as const).map(([k, v]) => <div key={k} className="rounded-md bg-gray-bg p-1.5"><span className="note block">{k} días</span><b className={k === "+90" && v ? "text-red-t" : ""}>{fmt(v)}</b></div>)}</div>
@@ -59,7 +60,7 @@ export default async function Aliada({ params }: PageProps<"/cartera/[id]">) {
                 <tr key={m.id} className={m.voided ? "opacity-50 line-through" : ""}>
                   <td><span className="block">{m.kind === "pago" && m.no && <Link href={`/cartera/egreso/${m.id}`} className="font-semibold hover:underline">{m.no}</Link>} {m.detail}</span>
                     <span className="note">{fdatey(m.t)}{m.method ? ` · ${m.method}` : ""}{m.kind === "pago" && m.ref ? ` · ref. ${m.ref}` : m.kind !== "pago" && m.ref ? ` · ${m.ref}` : ""} · {m.by}</span>
-                    {m.kind === "pago" && !m.voided && me.perms.includes("approve") && <VoidPay id={m.id} no={m.no} />}</td>
+                    {(m.kind === "pago" || (m.kind === "deuda" && m.ref === "Manual")) && !m.voided && me.perms.includes("approve") && <VoidPay id={m.id} no={m.no} />}</td>
                   <td className={`num font-semibold ${m.kind === "pago" ? "text-green-t" : m.amount < 0 ? "text-red-t" : ""}`}>{m.kind === "pago" ? "−" : m.amount < 0 ? "−" : "+"}{fmt(Math.abs(m.amount))}</td></tr>
               ))}</tbody></table>
             )}
