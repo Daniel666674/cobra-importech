@@ -19,6 +19,7 @@ export default async function Ventas({ searchParams }: PageProps<"/ventas">) {
   const me = await requireMe("sell");
   const sp = await searchParams;
   const f = parseSaleFilters(sp);
+  if (sp.sede === undefined && me.branch) f.sede = me.branch;
   const orden = (Array.isArray(sp.orden) ? sp.orden[0] : sp.orden) ?? "numero";
   const db = await getDb();
   const [all, cl, us, its, [cfg]] = await Promise.all([listSales(db), db.select().from(clients), db.select().from(users), db.select({ id: items.id, cat: items.cat }).from(items), db.select().from(settings).limit(1)]);

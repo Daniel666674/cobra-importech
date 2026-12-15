@@ -28,7 +28,7 @@ function secret() {
   return new TextEncoder().encode(s);
 }
 
-export type Me = { id: string; name: string; username: string; role: string; roleName: string; perms: string[]; locked: boolean; mustChange: boolean };
+export type Me = { id: string; name: string; username: string; role: string; roleName: string; perms: string[]; locked: boolean; mustChange: boolean; branch: string };
 
 export async function signSession(userId: string, v = 0, remember = false) {
   return new SignJWT({ v, ...(remember ? { r: 1 } : {}) }).setProtectedHeader({ alg: "HS256" }).setSubject(userId).setIssuedAt().setExpirationTime(`${remember ? REMEMBER_S : TTL_S}s`).sign(secret());
@@ -78,7 +78,7 @@ export async function meFromToken(token: string | undefined): Promise<Me | null>
     const [row] = await db.select({ u: users, r: roles }).from(users).leftJoin(roles, eq(roles.key, users.role)).where(eq(users.id, id)).limit(1);
     const u = row?.u, r = row?.r;
     if (!u || !u.active || (payload.v ?? 0) !== u.sessionV) return null;
-    return { id: u.id, name: u.name, username: u.username, role: u.role, roleName: r?.name ?? u.role, perms: r?.perms ?? [], locked: !!r?.locked, mustChange: u.mustChange };
+    return { id: u.id, name: u.name, username: u.username, role: u.role, roleName: r?.name ?? u.role, perms: r?.perms ?? [], locked: !!r?.locked, mustChange: u.mustChange, branch: u.branch };
   } catch {
     return null;
   }

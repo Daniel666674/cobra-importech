@@ -9,6 +9,17 @@ import { saleVoid } from "@/lib/sales";
 import { allyBankPayments, holderInput } from "./sales";
 import { AppError, copField, esc, logFeed, need, type Actor } from "./core";
 import { settings } from "@/db/schema";
+import { inBranch } from "@/lib/sedes";
+
+/** Sede de una caja: la pedida, o la del usuario, o la principal. */
+async function cajaBranch(db: Db, a: Actor | null, asked?: string | null) {
+  const [cfg] = await db.select().from(settings).limit(1);
+  const main = cfg?.branch ?? "";
+  const known = [main, ...(cfg?.branches ?? [])];
+  const b = (asked ?? "").trim() || a?.branch || main;
+  if (!known.includes(b)) throw new AppError("Esa sede no existe", "invalid");
+  return b;
+}
 
 /** Colombia no tiene horario de verano: el día va de 00:00 a 24:00 hora de Bogotá (UTC−5). */
 export function dayRange(ymd: string) {
@@ -25,16 +36,24 @@ export const CASH = "Efectivo";
 export type MoneyIn = { when: number; method: string; amount: number; ref: string; what: string; href: string };
 
 /** Todo lo que pasó con el dinero en un día: lo que entró por ventas, abonos y otros ingresos, y lo que salió. */
-export async function cajaDay(db: Db, ymd: string) {
+/** `branch` vacío = todas las sedes juntas. Una fila sin sede cuenta como de la sede principal. */
+export async function cajaDay(db: Db, ymd: string, branch = "") {
   const { from, to } = dayRange(ymd);
+  const [cfg0] = await db.select({ b: settings.branch }).from(settings).limit(1);
+  const main = cfg0?.b ?? "";
+  const mine = (b: string | null | undefined) => !branch || inBranch(b, branch, main);
   const inR = (t: number) => t >= from && t < to;
-  const [ss, its, moves, allyPays, closes] = await Promise.all([
+  const [ss0, its0, moves0, allyPays0, closes0] = await Promise.all([
     db.select().from(sales),
-    db.select({ id: items.id, name: items.name, hold: items.hold }).from(items),
+    db.select({ id: items.id, name: items.name, hold: items.hold, branch: items.branch }).from(items),
     db.select().from(cashMoves).where(and(gte(cashMoves.t, from), lt(cashMoves.t, to))).orderBy(cashMoves.t),
     db.select({ m: allyMoves, a: allies.name }).from(allyMoves).innerJoin(allies, eq(allyMoves.ally, allies.id)).where(and(eq(allyMoves.kind, "pago"), eq(allyMoves.voided, false), gte(allyMoves.t, from), lt(allyMoves.t, to))),
     db.select().from(cashCloses).where(eq(cashCloses.day, ymd)).orderBy(desc(cashCloses.t)),
   ]);
+  const moves = moves0.filter((m) => mine(m.branch)), closes = closes0.filter((c) => mine(c.branch));
+  // Los pagos a tiendas aliadas no tienen sede: se cuentan en la sede principal.
+  const allyPays = !branch || branch === main ? allyPays0 : [];
+  const ss = ss0.filter((s) => mine(s.branch));
   const ins: MoneyIn[] = [];
   for (const s of ss) {
     if (saleVoid(s) && !s.payments.length) continue;
@@ -45,7 +64,7 @@ export async function cajaDay(db: Db, ymd: string) {
     }
     for (const h of s.holdPays ?? []) if (inR(h.t)) ins.push({ when: h.t, method: h.method, amount: h.amount, ref: h.no, what: "Abono de apartado", href: `/ventas/${s.id}` });
   }
-  for (const it of its) for (const h of it.hold?.pays ?? []) if (inR(h.t)) ins.push({ when: h.t, method: h.method, amount: h.amount, ref: h.no, what: "Abono de apartado", href: `/apartados/${it.id}` });
+  for (const it of its0.filter((i) => mine(i.branch))) for (const h of it.hold?.pays ?? []) if (inR(h.t)) ins.push({ when: h.t, method: h.method, amount: h.amount, ref: h.no, what: "Abono de apartado", href: `/apartados/${it.id}` });
   const extra = moves.filter((m) => !m.voided);
   for (const m of extra.filter((x) => x.kind === "ingreso")) ins.push({ when: m.t, method: m.method, amount: m.amount, ref: `#${m.id}`, what: m.concept || "Ingreso", href: "" });
   const outs = [
@@ -67,14 +86,16 @@ const moveInput = z.object({
   concept: z.string().trim().min(2, "Escribe de qué es").max(120),
   method: z.string().trim().default(CASH),
   day: z.string().optional(),
+  branch: z.string().trim().optional(),
 });
 export async function addCashMove(db: Db, a: Actor, raw: unknown) {
   need(a, "sell");
   const v = moveInput.parse(raw);
   let t = Date.now();
   if (v.day && v.day !== bogotaToday()) { const r = dayRange(v.day); t = Math.min(r.from + 12 * 3600_000, Date.now()); }
-  await db.insert(cashMoves).values({ t, kind: v.kind, method: v.method, amount: v.amount, concept: v.concept, by: a.name });
-  await logFeed(db, a, "owner", "🧮", `Caja: ${v.kind} de <b>${fmt(v.amount)}</b> (${esc(v.concept)}) · ${esc(a.name)}`);
+  const branch = await cajaBranch(db, a, v.branch);
+  await db.insert(cashMoves).values({ t, kind: v.kind, method: v.method, amount: v.amount, concept: v.concept, by: a.name, branch });
+  await logFeed(db, a, "owner", "🧮", `Caja${branch ? " de " + esc(branch) : ""}: ${v.kind} de <b>${fmt(v.amount)}</b> (${esc(v.concept)}) · ${esc(a.name)}`);
 }
 export async function voidCashMove(db: Db, a: Actor, id: unknown) {
   need(a, "sell");
@@ -85,11 +106,12 @@ export async function voidCashMove(db: Db, a: Actor, id: unknown) {
 
 export async function closeDay(db: Db, a: Actor, raw: unknown) {
   need(a, "sell");
-  const v = z.object({ day: z.string(), counted: copField("el efectivo contado", 0), notes: z.string().trim().max(300).default("") }).parse(raw);
-  const d = await cajaDay(db, v.day);
-  await db.insert(cashCloses).values({ day: v.day, t: Date.now(), by: a.name, expected: d.expected, counted: v.counted, notes: v.notes });
+  const v = z.object({ day: z.string(), counted: copField("el efectivo contado", 0), notes: z.string().trim().max(300).default(""), branch: z.string().trim().optional() }).parse(raw);
+  const branch = await cajaBranch(db, a, v.branch);
+  const d = await cajaDay(db, v.day, branch);
+  await db.insert(cashCloses).values({ day: v.day, t: Date.now(), by: a.name, expected: d.expected, counted: v.counted, notes: v.notes, branch });
   const diff = v.counted - d.expected;
-  await logFeed(db, a, "owner", "🧮", `Cierre de caja ${v.day}: esperado ${fmt(d.expected)}, contado ${fmt(v.counted)} · ${diff === 0 ? "cuadra" : `<b>${diff > 0 ? "sobran" : "faltan"} ${fmt(Math.abs(diff))}</b>`} · ${esc(a.name)}`);
+  await logFeed(db, a, "owner", "🧮", `Cierre de caja de ${esc(branch)} ${v.day}: esperado ${fmt(d.expected)}, contado ${fmt(v.counted)} · ${diff === 0 ? "cuadra" : `<b>${diff > 0 ? "sobran" : "faltan"} ${fmt(Math.abs(diff))}</b>`} · ${esc(a.name)}`);
   return { expected: d.expected, diff };
 }
 

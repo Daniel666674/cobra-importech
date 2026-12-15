@@ -18,7 +18,7 @@ export default async function Venta({ searchParams }: PageProps<"/venta">) {
   const holdId = one("hold");
   const list: PosItem[] = all
     .filter((i) => isAvail(i) || i.id === holdId)
-    .map((i) => ({ id: i.id, cat: i.cat, name: i.name, spec: i.spec, color: i.color, cond: i.cond, serial: i.serial, serial2: i.serial2, qty: i.qty, price: i.price, cost: i.cost + (i.track === "qty" ? 0 : i.repairs), warr: i.warr, track: i.track, hold: i.id === holdId ? i.hold : null }));
+    .map((i) => ({ id: i.id, cat: i.cat, name: i.name, spec: i.spec, color: i.color, cond: i.cond, serial: i.serial, serial2: i.serial2, qty: i.qty, price: i.price, cost: i.cost + (i.track === "qty" ? 0 : i.repairs), warr: i.warr, track: i.track, hold: i.id === holdId ? i.hold : null, branch: i.branch }));
   return (
     <>
       <PageHeader title="Nueva venta" subtitle="Elige productos, cliente y forma de pago" />
@@ -32,6 +32,8 @@ export default async function Venta({ searchParams }: PageProps<"/venta">) {
         cats={activeCatNames(catDefs(cfg.categories))}
         allies={al}
         userId={me.id}
+        sedes={[cfg.branch, ...(cfg.branches ?? [])]}
+        sede0={me.branch || cfg.branch}
         start={{ item: one("item"), mode: one("mode") === "apartado" ? "apartado" : "contado", hold: holdId }}
       />
     </>

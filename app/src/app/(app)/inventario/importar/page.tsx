@@ -15,7 +15,7 @@ export default async function ImportarInventario() {
     <>
       <Link href="/inventario" className="note hover:underline">← Inventario</Link>
       <PageHeader title="Importar inventario" subtitle="Carga los productos que hay hoy en la tienda desde Excel o CSV" />
-      <ImportInventory warr={cfg.warr} sources={sources} canUndo={hasPerm(me, "inv_delete")} />
+      <ImportInventory sedes={[cfg.branch, ...(cfg.branches ?? [])]} defaultSede={me.branch || cfg.branch} warr={cfg.warr} sources={sources} canUndo={hasPerm(me, "inv_delete")} />
     </>
   );
 }

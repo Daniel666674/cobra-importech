@@ -5,6 +5,7 @@ import { lineNet, warrEnd } from "@/lib/sales";
 import { inWords } from "@/lib/words";
 
 type Sale = typeof sales.$inferSelect;
+import { cfgForBranch } from "@/lib/sedes";
 type Cfg = typeof settings.$inferSelect;
 type Client = typeof clients.$inferSelect;
 
@@ -60,7 +61,8 @@ const Card = ({ title, rows }: { title: string; rows: [string, string][] }) => (
   </div>
 );
 
-export function SaleReceipt({ s, cfg, client, seller }: { s: Sale; cfg: Cfg; client: Client | null; seller: string }) {
+export function SaleReceipt({ s, cfg: cfg0, client, seller }: { s: Sale; cfg: Cfg; client: Client | null; seller: string }) {
+  const cfg = cfgForBranch(cfg0, s.branch);
   const voided = s.lines.every((l) => lineNet(l) <= 0);
   const subtotal = s.lines.reduce((a, l) => a + l.qty * l.price, 0);
   const discAmt = Math.max(0, subtotal - s.total);

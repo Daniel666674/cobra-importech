@@ -139,7 +139,7 @@ async function finishOrder(tx: OrderTx, a: Actor, o: Order, pay?: z.infer<typeof
     }
   } else {
     if (!pay) throw new AppError("Indica cuánto pagó el cliente al recibir el equipo (puede ser 0)", "invalid");
-    if (pay.amount > 0) await tx.insert(cashMoves).values({ t: Date.now(), kind: "ingreso", method: pay.method, amount: pay.amount, concept: `Reparación ${o.id}: ${o.device}`, by: a.name });
+    if (pay.amount > 0) await tx.insert(cashMoves).values({ t: Date.now(), kind: "ingreso", method: pay.method, amount: pay.amount, concept: `Reparación ${o.id}: ${o.device}`, by: a.name, branch: a.branch ?? "" });
     await logFeed(tx, a, "owner", "🔧", `Reparación entregada al cliente: <b>${esc(o.device)}</b> (${esc(jobs)}) · cobro ${fmt(orderPrice(o))}${pay.amount ? ` · pagó ${fmt(pay.amount)} (${esc(pay.method)})` : " · sin pago"}`);
   }
   if (o.techId && o.techFee > 0) await tx.insert(techMoves).values({ tech: o.techId, t: Date.now(), kind: "deuda", amount: o.techFee, ref: o.id, detail: jobs, by: a.name });

@@ -9,6 +9,7 @@ import { inWords } from "@/lib/words";
 import { WARR_TERMS } from "@/components/receipt";
 
 type Sale = typeof sales.$inferSelect;
+import { cfgForBranch } from "@/lib/sedes";
 type Cfg = typeof settings.$inferSelect;
 type Client = typeof clients.$inferSelect;
 
@@ -33,7 +34,8 @@ async function loadLogo(doc: PDFDocument, src: string): Promise<PDFImage | null>
 }
 
 /** Comprobante de venta en PDF (A4), generado en el servidor: liviano y sin depender del dispositivo. */
-export async function buildReceiptPdf(s: Sale, cfg: Cfg, client: Client | null, seller: string): Promise<Uint8Array> {
+export async function buildReceiptPdf(s: Sale, cfg0: Cfg, client: Client | null, seller: string): Promise<Uint8Array> {
+  const cfg = cfgForBranch(cfg0, s.branch);
   const doc = await PDFDocument.create();
   doc.setTitle(`${cfg.invTitle || "Comprobante de venta"} ${s.no}`);
   doc.setAuthor(cfg.name);

@@ -21,7 +21,7 @@ import { DRAFT_EVENT, draftKey } from "@/lib/draft";
 
 const CAT_ICON: Record<string, string> = { iPhone: "📱", iPad: "📲", Mac: "💻", "Apple Watch": "⌚", AirPods: "🎧", Accesorios: "🔌" };
 
-export type PosItem = { id: string; cat: string; name: string; spec: string; color: string; cond: string; serial: string; serial2: string; qty: number; price: number; cost: number; warr: number; track: string; hold: Hold | null };
+export type PosItem = { id: string; cat: string; name: string; spec: string; color: string; cond: string; serial: string; serial2: string; qty: number; price: number; cost: number; warr: number; track: string; hold: Hold | null; branch: string };
 type Line = { id: string; qty: number; /** Obsequio: se descuenta del inventario pero sale en $0. */ gift?: boolean };
 type Pay = { method: string; amount: string; bank?: string; holder?: HolderValue | null };
 
@@ -37,10 +37,14 @@ type Props = {
   allies: { id: string; name: string }[];
   start: { item: string; mode: "contado" | "apartado"; hold: string };
   userId: string;
+  /** Sedes del negocio y la sede desde la que vende este usuario. */
+  sedes?: string[];
+  sede0?: string;
 };
 
-export function PosClient({ items, clients, cfg, can, start, warr, allies, quoteCfg, cats, userId }: Props) {
+export function PosClient({ items, clients, cfg, can, start, warr, allies, quoteCfg, cats, userId, sedes = [], sede0 = "" }: Props) {
   const router = useRouter();
+  const [sede, setSede] = useState(sede0);
   const byId = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
   const finishing = start.hold ? byId.get(start.hold) ?? null : null;
   const [lines, setLines] = useState<Line[]>(() => {
@@ -128,7 +132,8 @@ export function PosClient({ items, clients, cfg, can, start, warr, allies, quote
     if (finishing && i.id === finishing.id) return false;
     const words = q.toLowerCase().trim().split(/\s+/).filter(Boolean);
     // Al buscar, se busca en todas las categorías (si no, un filtro olvidado esconde el producto); cada palabra debe aparecer.
-    if (!words.length) return !cat || i.cat === cat;
+    // Sin búsqueda: solo lo de la sede donde se vende. Buscando: se ve todo, y lo de otra sede lleva su etiqueta.
+    if (!words.length) return (!cat || i.cat === cat) && (!sede || !i.branch || i.branch === sede);
     const hay = `${i.name} ${i.spec} ${i.color} ${i.serial} ${i.serial2} ${i.cat}`.toLowerCase();
     return words.every((w) => hay.includes(w));
   }).slice(0, 120);
@@ -197,6 +202,7 @@ export function PosClient({ items, clients, cfg, can, start, warr, allies, quote
         router.push("/apartados");
       } else {
         const r = await createSaleAction({
+          ...(sede ? { branch: sede } : {}),
           ...(saleDate ? { date: saleDate } : {}),
           lines: cart.map((x) => ({ item: x.it.id, qty: x.l.qty, ...(x.gift ? { gift: true } : {}), ...(x.noPrice || x.edited ? { price: x.it.price } : {}), ...((warrTyped[x.it.id] ?? "") !== "" && (+warrTyped[x.it.id] > 0 || x.it.cat === "Accesorios") ? { warr: Math.max(0, +warrTyped[x.it.id] || 0) } : {}) })), client: client_, newClient,
           custom: customs.map((c) => ({ ...c, price: +c.price || 0, cost: +c.cost || 0, warr: +c.warr || 0, batt: c.batt === "" ? null : +c.batt })),
@@ -234,13 +240,14 @@ export function PosClient({ items, clients, cfg, can, start, warr, allies, quote
             <span className="note">{giftMode ? "Lo que toques se agrega como regalo: descuenta del inventario y sale en $0 en la factura." : "Toca para regalar un producto (descuenta del inventario y figura en $0)."}</span>
           </div>
         )}
+        {sedes.length > 1 && <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5"><label className="lb !mb-0" htmlFor="pos-sede">📍 Vendiendo desde</label><select id="pos-sede" className="!w-auto" value={sede} onChange={(e) => setSede(e.target.value)}>{sedes.map((b) => <option key={b}>{b}</option>)}</select><span className="note">La venta y el dinero quedan en esta sede. Si buscas, ves también lo de la otra sede; si vendes un equipo que está allá, se traslada solo.</span></div>}
         {scanMsg && <p role="status" className="chip warn !rounded-md !whitespace-normal mx-4 mt-3 block">{scanMsg}</p>}
         <div className="grid max-h-[72vh] gap-3 overflow-y-auto p-4 sm:grid-cols-2 xl:grid-cols-3">
           {filtered.map((i) => (
             <button key={i.id} type="button" onClick={() => add(i.id)} className="flex flex-col rounded-xl border border-line bg-card p-4 text-left transition hover:border-accent hover:shadow-sm">
               <div className="mb-2 flex items-center justify-between">
                 <span className="grid h-9 w-9 place-items-center rounded-lg bg-gray-bg text-[18px]">{CAT_ICON[i.cat] ?? "📦"}</span>
-                <span className={`chip ${i.cond === "Nuevo" ? "ok" : "gray"}`}>{i.cond}</span>
+                <span className="flex items-center gap-1">{sede && i.branch && i.branch !== sede && <span className="chip warn" title="Está en otra sede: al vender se traslada solo">📍 En {i.branch}</span>}<span className={`chip ${i.cond === "Nuevo" ? "ok" : "gray"}`}>{i.cond}</span></span>
               </div>
               <b className="block text-[15px] leading-snug">{i.name}</b>
               <span className="note block">{[i.spec, i.color].filter(Boolean).join(" · ") || "\u00a0"}</span>

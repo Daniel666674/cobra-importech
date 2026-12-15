@@ -7,7 +7,7 @@ import { fmt } from "@/lib/format";
 
 const KINDS = [["gasto", "Gasto (almuerzo, domicilio, papelería…)"], ["retiro", "Retiro (se lleva dinero)"], ["ingreso", "Ingreso (no es una venta)"]] as const;
 
-export function MoveForm({ day, methods }: { day: string; methods: string[] }) {
+export function MoveForm({ day, methods, branch }: { day: string; methods: string[]; branch: string }) {
   const router = useRouter();
   const [kind, setKind] = useState<string>("gasto");
   const [amount, setAmount] = useState("");
@@ -25,7 +25,7 @@ export function MoveForm({ day, methods }: { day: string; methods: string[] }) {
         <input aria-label="Concepto" placeholder="¿De qué es?" value={concept} onChange={(e) => setConcept(e.target.value)} />
       </div>
       {err && <p role="alert" className="chip bad !rounded-md !whitespace-normal">{err}</p>}
-      <button className="btn" disabled={busy} onClick={() => start(async () => { const r = await addCashMoveAction({ kind, amount, method, concept, day }); if (r.ok) { setAmount(""); setConcept(""); setErr(""); router.refresh(); } else setErr(r.error); })}>Registrar</button>
+      <button className="btn" disabled={busy} onClick={() => start(async () => { const r = await addCashMoveAction({ kind, amount, method, concept, day, branch }); if (r.ok) { setAmount(""); setConcept(""); setErr(""); router.refresh(); } else setErr(r.error); })}>Registrar</button>
     </div>
   );
 }
@@ -36,7 +36,7 @@ export function VoidMove({ id }: { id: number }) {
   return <button className="btn sm" disabled={busy} onClick={() => { if (confirm("¿Anular este movimiento?")) start(async () => { await voidCashMoveAction(id); router.refresh(); }); }}>Anular</button>;
 }
 
-export function CloseForm({ day, expected }: { day: string; expected: number }) {
+export function CloseForm({ day, expected, branch }: { day: string; expected: number; branch: string }) {
   const router = useRouter();
   const [counted, setCounted] = useState("");
   const [notes, setNotes] = useState("");
@@ -45,13 +45,13 @@ export function CloseForm({ day, expected }: { day: string; expected: number }) 
   const diff = counted === "" ? null : +counted - expected;
   return (
     <div className="card space-y-2 p-4">
-      <h2 className="font-semibold">Cerrar la caja del día</h2>
+      <h2 className="font-semibold">Cerrar la caja del día · {branch}</h2>
       <p className="note">Cuenta el efectivo que hay en la caja y escríbelo. El sistema espera <b>{fmt(expected)}</b>.</p>
       <MoneyInput aria-label="Efectivo contado" placeholder="Efectivo contado" value={counted} onChange={setCounted} />
       {diff !== null && <p className={`chip ${diff === 0 ? "ok" : "warn"} !rounded-md !whitespace-normal`}>{diff === 0 ? "✓ Cuadra" : diff > 0 ? `Sobran ${fmt(diff)}` : `Faltan ${fmt(-diff)}`}</p>}
       <input aria-label="Notas del cierre" placeholder="Notas (opcional)" value={notes} onChange={(e) => setNotes(e.target.value)} />
       {msg && <p role="status" className={`chip ${msg.ok ? "ok" : "bad"} !rounded-md !whitespace-normal`}>{msg.t}</p>}
-      <button className="btn primary" disabled={busy || counted === ""} onClick={() => start(async () => { const r = await closeDayAction({ day, counted, notes }); if (r.ok) { setMsg({ ok: true, t: "Cierre guardado" }); setCounted(""); setNotes(""); router.refresh(); } else setMsg({ ok: false, t: r.error }); })}>Guardar cierre</button>
+      <button className="btn primary" disabled={busy || counted === ""} onClick={() => start(async () => { const r = await closeDayAction({ day, counted, notes, branch }); if (r.ok) { setMsg({ ok: true, t: "Cierre guardado" }); setCounted(""); setNotes(""); router.refresh(); } else setMsg({ ok: false, t: r.error }); })}>Guardar cierre</button>
     </div>
   );
 }

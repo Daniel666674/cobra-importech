@@ -118,6 +118,8 @@ export const settings = pgTable("settings", {
   taxNote: text("tax_note").notNull().default(""),
   /** Texto legal opcional del comprobante (resolución de facturación, etc.). */
   legalNote: text("legal_note").notNull().default(""),
+  /** Datos propios de cada sede para el comprobante (dirección, ciudad, teléfono, WhatsApp); vacío = los del negocio. */
+  branchInfo: jsonb("branch_info").$type<Record<string, { address?: string; city?: string; phone?: string; whatsapp?: string }>>().notNull().default({}),
   invPrefix: text("inv_prefix").notNull().default("FV-"),
   invTitle: text("inv_title").notNull().default("Comprobante de venta"),
   /** Condiciones de garantía del comprobante; vacío = texto por defecto. */
@@ -166,6 +168,8 @@ export const users = pgTable("users", {
   lockedUntil: ms("locked_until").notNull().default(0),
   /** Sube al cambiar el PIN o desactivar: invalida las sesiones abiertas. */
   sessionV: integer("session_v").notNull().default(0),
+  /** Sede a la que pertenece (vacío = todas / sin sede fija). */
+  branch: text("branch").notNull().default(""),
   createdAt: ms("created_at").notNull(),
 }, (t) => [uniqueIndex("users_username").on(t.username)]);
 
@@ -214,7 +218,7 @@ export const items = pgTable("items", {
   sim: text("sim").notNull().default(""),
   inspection: jsonb("inspection").$type<Inspection | null>(),
   seller: jsonb("seller").$type<Seller | null>(),
-});
+}, (t) => [index("items_branch_status").on(t.branch, t.status)]);
 
 export const itemEvents = pgTable("item_events", {
   id: serial("id").primaryKey(),
@@ -256,7 +260,7 @@ export const sales = pgTable("sales", {
   source: text("source").notNull().default(""),
   /** Llave para no importar dos veces la misma venta. */
   extKey: text("ext_key").notNull().default(""),
-}, (t) => [index("sales_ext_key").on(t.extKey)]);
+}, (t) => [index("sales_ext_key").on(t.extKey), index("sales_t").on(t.t), index("sales_branch_t").on(t.branch, t.t)]);
 
 export const orders = pgTable("orders", {
   id: text("id").primaryKey(),
@@ -425,7 +429,9 @@ export const cashMoves = pgTable("cash_moves", {
   concept: text("concept").notNull().default(""),
   by: text("by").notNull().default(""),
   voided: boolean("voided").notNull().default(false),
-});
+  /** Sede de la caja (vacío = sede principal). */
+  branch: text("branch").notNull().default(""),
+}, (t) => [index("cash_moves_t").on(t.t)]);
 
 /** Cierre de caja de un día: lo que debía haber en efectivo contra lo que se contó. */
 export const cashCloses = pgTable("cash_closes", {
@@ -436,4 +442,6 @@ export const cashCloses = pgTable("cash_closes", {
   expected: integer("expected").notNull(),
   counted: integer("counted").notNull(),
   notes: text("notes").notNull().default(""),
-});
+  /** Sede de la caja cerrada (vacío = sede principal). */
+  branch: text("branch").notNull().default(""),
+}, (t) => [index("cash_closes_day").on(t.day)]);
