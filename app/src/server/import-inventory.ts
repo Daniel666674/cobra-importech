@@ -5,7 +5,7 @@ import { imeiBlocklist, items } from "@/db/schema";
 import { CONDS } from "@/lib/catalog";
 import { fmt } from "@/lib/format";
 import { addEvent, AppError, esc, logFeed, need, nextCounter, type Actor } from "./core";
-import { branchName, getCatDefs } from "./inventory";
+import { branchName, getBranches, getCatDefs } from "./inventory";
 import { canApprove, pendingAlta } from "./approvals";
 
 const item = z.object({
@@ -16,7 +16,7 @@ const item = z.object({
   notes: z.string().max(1000).default(""),
   acq: z.number().int().min(Date.UTC(2000, 0, 1)).max(Date.now() + 86_400_000).nullable().default(null),
 });
-export const inventoryBatch = z.object({ source: z.string().trim().min(1).max(120), items: z.array(item).min(1).max(500) });
+export const inventoryBatch = z.object({ source: z.string().trim().min(1).max(120), /** Sede donde entra todo el archivo (vacío = la del usuario o la principal). */ branch: z.string().trim().max(60).optional(), items: z.array(item).min(1).max(500) });
 export const MAX_INV_BATCH = 300;
 const srcOf = (file: string) => "Importado: " + file;
 
@@ -27,10 +27,12 @@ const srcOf = (file: string) => "Importado: " + file;
  */
 export async function importInventory(db: Db, a: Actor, raw: unknown) {
   need(a, "inv_edit");
-  const { source, items: list } = inventoryBatch.parse(raw);
+  const { source, items: list, branch: askedBranch } = inventoryBatch.parse(raw);
   if (list.length > MAX_INV_BATCH) throw new AppError(`Envía como máximo ${MAX_INV_BATCH} productos por tanda`, "invalid");
   const src = srcOf(source);
-  const branch = await branchName(db);
+  const known = await getBranches(db);
+  const branch = askedBranch || (a.branch && known.includes(a.branch) ? a.branch : await branchName(db));
+  if (!known.includes(branch)) throw new AppError(`La sede «${branch}» no existe`, "invalid");
   const defs = await getCatDefs(db);
   return db.transaction(async (tx) => {
     const serials = list.map((i) => i.serial).filter(Boolean);

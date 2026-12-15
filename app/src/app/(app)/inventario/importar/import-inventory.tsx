@@ -34,7 +34,8 @@ export function analyzeInventory(rows: string[][]) {
   return { header, map: header ? guessInvMapping(data[0] ?? []) : guessByContent(data) };
 }
 
-export function ImportInventory({ warr, sources, canUndo, initial }: {
+export function ImportInventory({ warr, sources, canUndo, initial, sedes = [], defaultSede = "" }: {
+  sedes?: string[]; defaultSede?: string;
   warr: Record<string, number>; sources: { source: string; n: number; units: number }[]; canUndo: boolean;
   /** Archivo ya leído en otra pantalla (p. ej. si lo subieron en el importador de ventas). */
   initial?: { name: string; rows: string[][] };
@@ -48,6 +49,7 @@ export function ImportInventory({ warr, sources, canUndo, initial }: {
   const [result, setResult] = useState<Result | null>(null);
   const [failed, setFailed] = useState("");
   const [busy, setBusy] = useState(false);
+  const [sede, setSede] = useState(defaultSede);
   const [header, setHeader] = useState(first?.header ?? true);
   const [defaultCond, setDefaultCond] = useState("Usado");
   const [gain, setGain] = useState("");
@@ -101,7 +103,7 @@ export function ImportInventory({ warr, sources, canUndo, initial }: {
     const total: Result = { created: 0, units: 0, review: 0, value: 0, skipped: [] };
     setProgress({ done: 0, total: list.length }); setFailed("");
     for (let i = 0; i < list.length; i += BATCH) {
-      const r = await importInventoryAction({ source: file.name, items: list.slice(i, i + BATCH) });
+      const r = await importInventoryAction({ source: file.name, branch: sede || undefined, items: list.slice(i, i + BATCH) });
       if (!r.ok) { setFailed(`Se detuvo en el producto ${i + 1}: ${r.error}. Lo ya importado quedó guardado; si vuelves a subir el archivo, se salta lo que ya entró.`); break; }
       total.created += r.data.created; total.units += r.data.units; total.review += r.data.review; total.value += r.data.value; total.skipped.push(...r.data.skipped);
       setProgress({ done: Math.min(list.length, i + BATCH), total: list.length });
@@ -125,6 +127,7 @@ export function ImportInventory({ warr, sources, canUndo, initial }: {
           van uno por fila; los accesorios pueden llevar cantidad. <b>Los iPhone entran «En revisión»</b>: se ven en el inventario pero no se pueden
           vender hasta registrar la consulta oficial (CRC y Apple) en su ficha.
         </p>
+        {sedes.length > 1 && <div className="mb-3 max-w-xs"><label className="lb" htmlFor="imp-sede">Sede donde entra este archivo</label><select id="imp-sede" value={sede} onChange={(e) => setSede(e.target.value)}>{sedes.map((b) => <option key={b}>{b}</option>)}</select></div>}
         <label className="btn primary cursor-pointer">📄 Elegir archivo (Excel o CSV)<input type="file" accept=".xlsx,.csv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/plain" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) pick(f); e.target.value = ""; }} /></label>
         <button type="button" className="btn ml-2" onClick={downloadTemplate}>⬇️ Descargar plantilla</button>
         {file && <span className="note ml-3">{file.name} · {body.length} filas · {headers.length} columnas</span>}

@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { act } from "@/server/act";
 import { verifyImei } from "@/server/imei";
 import { approve, approveAll, reject } from "@/server/approvals";
-import { createItem, deleteItem, moveItemBranch, priceUnpriced, releaseAllReview, reverifyItem, saveInspection, updateItem } from "@/server/inventory";
+import { createItem, deleteItem, moveItemBranch, moveItemsBranch, priceUnpriced, releaseAllReview, reverifyItem, saveInspection, updateItem } from "@/server/inventory";
 import { createOrder } from "@/server/ops";
 import { existingSerials, importInventory, undoInventoryImport } from "@/server/import-inventory";
 import type { ImeiResult } from "@/lib/imei";
@@ -69,4 +69,8 @@ export async function saveInspectionAction(id: string, data: unknown) {
 
 export async function moveItemBranchAction(id: string, branch: string) {
   return act(async (db, a) => { await moveItemBranch(db, a, id, branch); }, ["/inventario", "/"]);
+}
+
+export async function moveItemsBranchAction(data: unknown) {
+  return act((db, a) => moveItemsBranch(db, a, data), ["/inventario", "/"]);
 }

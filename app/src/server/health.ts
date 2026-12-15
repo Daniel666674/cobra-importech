@@ -87,10 +87,10 @@ export async function systemHealth(db: Db): Promise<{ checks: HealthCheck[]; bad
   add("branch-unknown", "warn", "Productos en una sede que no está configurada", "Agrega la sede en Configuración → Categorías y sedes o traslada el producto.", its.filter((i) => i.status !== "Vendido" && i.branch && !sedes.has(i.branch)).map((i) => ({ label: `${i.name} · ${i.branch}`, href: `/inventario/${i.id}` })));
 
   // 6. Caja y accesos
-  add("cash-diff", "warn", "Cierres de caja con diferencia", "El efectivo contado no coincidió con el esperado.", closes.filter((c) => c.counted !== c.expected).sort((a, b) => b.t - a.t).slice(0, 10).map((c) => ({ label: `${c.day} · diferencia ${fmt(c.counted - c.expected)}`, href: `/caja?dia=${c.day}` })));
-  const recent = [...new Map(closes.sort((a, b) => b.t - a.t).map((c) => [c.day, c])).values()].slice(0, 5);
+  add("cash-diff", "warn", "Cierres de caja con diferencia", "El efectivo contado no coincidió con el esperado.", closes.filter((c) => c.counted !== c.expected).sort((a, b) => b.t - a.t).slice(0, 10).map((c) => ({ label: `${c.day} · ${c.branch || cfg.branch} · diferencia ${fmt(c.counted - c.expected)}`, href: `/caja?dia=${c.day}&sede=${encodeURIComponent(c.branch || cfg.branch)}` })));
+  const recent = [...new Map(closes.sort((a, b) => b.t - a.t).map((c) => [`${c.day}|${c.branch || cfg.branch}`, c])).values()].slice(0, 8);
   const moved: HealthLink[] = [];
-  for (const c of recent) { const d = await cajaDay(db, c.day); if (d.expected !== c.expected) moved.push({ label: `${c.day} · al cerrar esperaba ${fmt(c.expected)}, hoy calcula ${fmt(d.expected)}`, href: `/caja?dia=${c.day}` }); }
+  for (const c of recent) { const d = await cajaDay(db, c.day, c.branch || cfg.branch); if (d.expected !== c.expected) moved.push({ label: `${c.day} · ${c.branch || cfg.branch} · al cerrar esperaba ${fmt(c.expected)}, hoy calcula ${fmt(d.expected)}`, href: `/caja?dia=${c.day}&sede=${encodeURIComponent(c.branch || cfg.branch)}` }); }
   add("cash-moved", "warn", "Cajas que cambiaron después de cerrarse", "Se editó, borró o registró algo en un día que ya estaba cerrado.", moved);
   const activeOwners = us.filter((u) => u.active && (u.role === "owner" || u.role === "dev"));
   add("no-owner", "bad", "No hay un propietario/a activo", "Nadie puede aprobar ni administrar el sistema.", activeOwners.length ? [] : [{ label: "Usuarios y permisos", href: "/usuarios" }]);

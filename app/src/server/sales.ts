@@ -53,6 +53,8 @@ export const saleInput = z.object({
   discReason: z.string().trim().default(""),
   payments: z.array(z.object({ method, amount: copField("el valor de cada forma de pago", 1), bank: z.string().trim().max(40).default(""), ...payExtra })).default([]),
   notes: z.string().trim().default(""),
+  /** Sede donde se hace la venta (vacío = la del usuario, o la del primer producto). */
+  branch: z.string().trim().max(60).optional(),
   cash: copField("el efectivo recibido").default(0),
   holdItem: z.string().nullable().default(null),
   /** Equipos que el cliente entrega como parte de pago. Entran solos al inventario. */
@@ -85,11 +87,14 @@ export async function createSale(db: Db, a: Actor, raw: unknown) {
   need(a, "sell");
   const input = saleInput.parse(raw);
   const cfg = await getSettings(db);
+  const knownBranches = [cfg.branch, ...(cfg.branches ?? [])];
+  const sellBranch = input.branch || a.branch || "";
+  if (sellBranch && !knownBranches.includes(sellBranch)) throw new AppError(`La sede «${sellBranch}» no existe`, "invalid");
   // Retomas: se validan antes (IMEI, verificación oficial) y se guardan dentro de la misma transacción de la venta.
   if (input.tradeins.length) need(a, "tradein");
   const trades: PreparedItem[] = [];
   for (const t of input.tradeins) {
-    const raw = { ...(t.item as object), src: "Trade-in", qty: 1, ally: "" };
+    const raw = { ...(t.item as object), src: "Trade-in", qty: 1, ally: "", ...(sellBranch ? { branch: sellBranch } : {}) };
     const p = await prepareItem(db, a, raw, { official: t.official, ownerApproved: t.ownerApproved });
     if (!(p.input.cost > 0)) throw new AppError("El valor de la retoma debe ser mayor a 0", "invalid");
     if (p.input.serial && trades.some((x) => x.input.serial === p.input.serial)) throw new AppError("El mismo equipo de retoma está dos veces", "invalid");
@@ -104,6 +109,7 @@ export async function createSale(db: Db, a: Actor, raw: unknown) {
     if (rows.length !== ids.length) throw new AppError("Un producto de la venta ya no existe", "notfound");
     const byId = new Map(rows.map((r) => [r.id, r]));
     const lines = input.lines.map((l) => ({ it: byId.get(l.item)!, qty: l.qty, price: l.price, warr: l.warr, gift: l.gift }));
+    const saleBranch = sellBranch || lines[0]?.it.branch || cfg.branch || "";
     const gifts: { it: typeof rows[number]; value: number; qty: number }[] = [];
     const priced: { id: string; price: number }[] = [];
     const repriced: { id: string; from: number; to: number }[] = [];
@@ -218,7 +224,7 @@ export async function createSale(db: Db, a: Actor, raw: unknown) {
     const allPays: Payment[] = [...received.map((r) => ({ method: "Retoma", amount: r.amount })), ...charged];
     const surcharge = surchargePaidInside ? over : charged.reduce((x, p) => x + (p.fee ?? 0), 0);
     const row = {
-      id, no, t: when, client: client?.id ?? null, branch: lines[0]?.it.branch || cfg.branch || "", by: a.id,
+      id, no, t: when, client: client?.id ?? null, branch: saleBranch, by: a.id,
       method: allPays.length > 1 ? "Mixto" : allPays[0]?.method ?? "Abono previo", mode: "contado", payments: allPays, lines: saleLines, tradeins: received, surcharge,
       disc: T.pct, total: 0, prepaid: T.prepaid, pending, notes: input.notes, discReason: input.discReason,
       cash: pays.length === 1 && pays[0].method === "Efectivo" && input.cash >= pays[0].amount && input.cash > 0 ? { given: input.cash, change: input.cash - pays[0].amount } : null,
@@ -238,7 +244,12 @@ export async function createSale(db: Db, a: Actor, raw: unknown) {
         if (it.min && it.qty - qty <= it.min)
           await logFeed(tx, a, "reorder", "📈", `Stock bajo: <b>${esc(it.name)}</b> quedó con ${it.qty - qty} unidades (mínimo ${it.min})`);
       } else {
-        await tx.update(items).set({ status: "Vendido", hold: null }).where(eq(items.id, it.id));
+        const moved = saleBranch && it.branch && it.branch !== saleBranch;
+        await tx.update(items).set({ status: "Vendido", hold: null, ...(moved ? { branch: saleBranch } : {}) }).where(eq(items.id, it.id));
+        if (moved) {
+          await addEvent(tx, it.id, a, "Traslado de sede", `${it.branch} → ${saleBranch} (vendido en ${saleBranch})`, "info");
+          await logFeed(tx, a, "owner", "📦", `<b>${esc(uname(it))}</b> estaba en ${esc(it.branch)} y se vendió en ${esc(saleBranch)} · ${no} · ${esc(a.name)}`);
+        }
         await addEvent(tx, it.id, a, giftOf.has(it.id) ? "Obsequio" : "Vendido", `${client?.name ?? "Mostrador"} · ${giftOf.has(it.id) ? "regalo" : row.method} · ${no}`, "ok");
         await addEvent(tx, it.id, a, "Garantía activada", it.warr + " meses", "ok");
       }

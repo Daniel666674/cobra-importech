@@ -30,6 +30,8 @@ export default async function Inventario({ searchParams }: PageProps<"/inventari
   const byModel = (a: { name: string }, b: { name: string }) => (rank.get(a.name) ?? 1e6) - (rank.get(b.name) ?? 1e6) || a.name.localeCompare(b.name);
   const models = [...new Set(base.map((it) => it.name))].sort((a, b) => byModel({ name: a }, { name: b }));
   const xf = parseItemFilters(sp);
+  // Cada empleado ve primero su sede; con «Todas las sedes» puede consultar el resto.
+  if (sp.sede === undefined && me.branch) xf.sede = me.branch;
   const sedes = [...new Set([cfg.branch, ...cfg.branches, ...base.map((it) => it.branch).filter(Boolean)])];
   const rows = (model ? base.filter((it) => it.name === model) : [...base]).filter((it) => matchItem(it, xf));
   if (sort === "modelo") rows.sort(byModel);
@@ -40,7 +42,7 @@ export default async function Inventario({ searchParams }: PageProps<"/inventari
   return (
     <>
       <PageHeader title="Inventario" subtitle={`${rows.length} referencias · ${units} unidades`}
-        actions={hasPerm(me, "inv_edit") ? <div className="flex flex-wrap gap-2">{unpriced > 0 && canCost && <PriceUnpriced count={unpriced} />}{review > 0 && hasPerm(me, "users") && <ReleaseReview count={review} />}<Link href="/inventario/importar" className="btn">📥 Importar desde Excel</Link><Link href="/ingreso" className="btn primary">➕ Ingresar producto</Link></div> : undefined} />
+        actions={hasPerm(me, "inv_edit") ? <div className="flex flex-wrap gap-2">{unpriced > 0 && canCost && <PriceUnpriced count={unpriced} />}{review > 0 && hasPerm(me, "users") && <ReleaseReview count={review} />}<Link href="/inventario/trasladar" className="btn">🚚 Trasladar varios</Link><Link href="/inventario/importar" className="btn">📥 Importar desde Excel</Link><Link href="/ingreso" className="btn primary">➕ Ingresar producto</Link></div> : undefined} />
       <form className="card mb-4 grid gap-3 p-3 sm:grid-cols-[2fr_1fr_1fr_1fr_1fr_1fr_1fr_auto]" action="/inventario">
         {(["origen", "sede", "pmin", "pmax", "desde", "hasta", "marg"] as const).filter((k) => xf[k]).map((k) => <input key={k} type="hidden" name={k} value={xf[k]} />)}
         <ScanSearch defaultValue={f.q} placeholder="Buscar por nombre, IMEI, serial o SKU" ariaLabel="Buscar" />

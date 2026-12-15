@@ -169,6 +169,13 @@
       "when": 1795590379838,
       "tag": "0023_categorias_sedes",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797369800694,
+      "tag": "0024_segunda_sede",
+      "breakpoints": true
     }
   ]
 }

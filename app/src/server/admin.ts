@@ -1,7 +1,7 @@
 import { and, count, desc, eq, ne } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "@/db";
-import { counters, feed, items, roles, sales, settings, users } from "@/db/schema";
+import { cashCloses, cashMoves, counters, feed, items, roles, sales, settings, users } from "@/db/schema";
 import { CONDS, DEFAULT_CATDEFS, METHODS, catDefs } from "@/lib/catalog";
 import { ALL_PERMS } from "@/lib/perms";
 import { AppError, diffText, esc, logFeed, need, nextCounter, type Actor } from "./core";
@@ -20,16 +20,24 @@ export async function assertUsernameFree(db: Db, username: string, exceptId?: st
 }
 
 /** Crea un usuario con contraseña temporal (se muestra una sola vez; la debe cambiar al entrar). */
+/** La sede debe existir (vacío = todas). */
+async function assertKnownBranch(db: Db, branch: string) {
+  if (!branch) return;
+  const [cfg] = await db.select({ b: settings.branch, l: settings.branches }).from(settings).limit(1);
+  if (![cfg?.b, ...(cfg?.l ?? [])].includes(branch)) throw new AppError(`La sede «${branch}» no existe`, "invalid");
+}
+
 export async function createUser(db: Db, a: Actor, raw: unknown) {
   need(a, "users");
-  const v = z.object({ name: z.string().trim().min(2, "Escribe el nombre"), username: usernameSchema, email: z.string().trim().default(""), role: z.string() }).parse(raw);
+  const v = z.object({ name: z.string().trim().min(2, "Escribe el nombre"), username: usernameSchema, email: z.string().trim().default(""), role: z.string(), branch: z.string().trim().default("") }).parse(raw);
+  await assertKnownBranch(db, v.branch);
   const [r] = await db.select().from(roles).where(eq(roles.key, v.role));
   if (!r) throw new AppError("Rol no válido", "invalid");
   if (r.locked && !a.locked) throw new AppError("Solo un desarrollador puede crear ese rol", "forbidden");
   await assertUsernameFree(db, v.username);
   const id = "u" + (await nextCounter(db, "user"));
   const temp = newTempPassword();
-  await db.insert(users).values({ id, name: v.name, username: v.username, email: v.email, role: v.role, active: true, pinHash: await hashPin(temp), mustChange: true, createdAt: Date.now() });
+  await db.insert(users).values({ id, name: v.name, username: v.username, email: v.email, role: v.role, active: true, pinHash: await hashPin(temp), mustChange: true, branch: v.branch, createdAt: Date.now() });
   await logFeed(db, a, "owner", "👤", `Usuario creado: <b>${esc(v.name)}</b> (${esc(v.username)} · ${esc(r.name)}) por ${esc(a.name)}`);
   return { id, temp };
 }
@@ -41,7 +49,7 @@ async function otherAdmins(db: Db, exceptId: string) {
 
 export async function updateUser(db: Db, a: Actor, id: string, raw: unknown) {
   need(a, "users");
-  const v = z.object({ role: z.string().optional(), active: z.boolean().optional(), resetPassword: z.boolean().optional(), username: usernameSchema.optional() }).parse(raw);
+  const v = z.object({ role: z.string().optional(), active: z.boolean().optional(), resetPassword: z.boolean().optional(), username: usernameSchema.optional(), branch: z.string().trim().optional() }).parse(raw);
   const [u] = await db.select().from(users).where(eq(users.id, id));
   if (!u) throw new AppError("Usuario no encontrado", "notfound");
   const [ur] = await db.select().from(roles).where(eq(roles.key, u.role));
@@ -60,6 +68,7 @@ export async function updateUser(db: Db, a: Actor, id: string, raw: unknown) {
     const [cur] = await db.select().from(roles).where(eq(roles.key, set.role ?? u.role));
     if (set.active === false || !(cur.locked || cur.perms.includes("users"))) throw new AppError("Debe quedar al menos un administrador activo", "conflict");
   }
+  if (v.branch !== undefined && v.branch !== u.branch) { await assertKnownBranch(db, v.branch); set.branch = v.branch; }
   if (v.username && v.username !== u.username) { await assertUsernameFree(db, v.username, id); set.username = v.username; }
   let temp: string | undefined;
   if (v.resetPassword) { temp = newTempPassword(); set.pinHash = await hashPin(temp); set.mustChange = true; set.failed = 0; set.lockedUntil = 0; }
@@ -231,7 +240,7 @@ export async function saveCategories(db: Db, a: Actor, raw: unknown) {
 
 const branchInput = z.object({
   main: z.string().trim().min(2, "Elige la sede principal").max(40),
-  list: z.array(z.object({ name: z.string().trim().min(2, "Cada sede necesita un nombre (mínimo 2 letras)").max(40), from: z.string().trim().max(40).optional() })).min(1, "Deja al menos una sede").max(20),
+  list: z.array(z.object({ name: z.string().trim().min(2, "Cada sede necesita un nombre (mínimo 2 letras)").max(40), from: z.string().trim().max(40).optional(), address: z.string().trim().max(120).optional(), city: z.string().trim().max(60).optional(), phone: z.string().trim().max(40).optional(), whatsapp: z.string().trim().max(40).optional() })).min(1, "Deja al menos una sede").max(20),
 });
 /** Sedes del negocio (la lista completa): agregar, renombrar (se actualizan sus productos y ventas), elegir la principal y quitar las vacías. */
 export async function saveBranches(db: Db, a: Actor, raw: unknown) {
@@ -247,6 +256,9 @@ export async function saveBranches(db: Db, a: Actor, raw: unknown) {
     for (const [from, to] of renames) {
       await tx.update(items).set({ branch: to }).where(eq(items.branch, from));
       await tx.update(sales).set({ branch: to }).where(eq(sales.branch, from));
+      await tx.update(users).set({ branch: to }).where(eq(users.branch, from));
+      await tx.update(cashMoves).set({ branch: to }).where(eq(cashMoves.branch, from));
+      await tx.update(cashCloses).set({ branch: to }).where(eq(cashCloses.branch, from));
     }
     const origin = new Set(v.list.map((x) => x.from).filter(Boolean) as string[]);
     for (const b of before) {
@@ -254,7 +266,10 @@ export async function saveBranches(db: Db, a: Actor, raw: unknown) {
       const [{ n }] = await tx.select({ n: count() }).from(items).where(eq(items.branch, b));
       if (n > 0) throw new AppError(`La sede «${b}» tiene ${n} producto${n !== 1 ? "s" : ""}: trasládalos a otra sede antes de quitarla`, "invalid");
     }
-    await tx.update(settings).set({ branch: v.main, branches: names.filter((n) => n !== v.main) }).where(eq(settings.id, 1));
+    const info: Record<string, { address?: string; city?: string; phone?: string; whatsapp?: string }> = {};
+    for (const x of v.list) { const i = { address: x.address, city: x.city, phone: x.phone, whatsapp: x.whatsapp }; if (Object.values(i).some(Boolean)) info[x.name] = Object.fromEntries(Object.entries(i).filter(([, y]) => y)); }
+    for (const b of before) if (!origin.has(b) && !names.includes(b)) await tx.update(users).set({ branch: "" }).where(eq(users.branch, b));
+    await tx.update(settings).set({ branch: v.main, branches: names.filter((n) => n !== v.main), branchInfo: info }).where(eq(settings.id, 1));
     const added = names.filter((n) => !before.includes(n) && !renames.some(([, t]) => t === n));
     const removed = before.filter((b) => !origin.has(b) && !names.includes(b));
     await logFeed(tx, a, "owner", "📦", `Sedes actualizadas por ${esc(a.name)}: principal <b>${esc(v.main)}</b>${added.length ? " · nuevas: " + added.map(esc).join(", ") : ""}${renames.length ? " · renombradas: " + renames.map(([f, t]) => `${esc(f)} → ${esc(t)}`).join(", ") : ""}${removed.length ? " · quitadas: " + removed.map(esc).join(", ") : ""}`);

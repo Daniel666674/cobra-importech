@@ -4,7 +4,7 @@ import { MAX_COP, parseCop } from "@/lib/money";
 import type { Db } from "@/db";
 import { counters, feed, itemEvents } from "@/db/schema";
 
-export type Actor = { id: string; name: string; perms: string[]; locked: boolean };
+export type Actor = { id: string; name: string; perms: string[]; locked: boolean; /** Sede del usuario (vacío = todas). */ branch?: string };
 
 export class AppError extends Error {
   constructor(message: string, public code: "forbidden" | "invalid" | "conflict" | "notfound" = "invalid") {

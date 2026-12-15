@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "@/db";
 import { allies, allyMoves, imeiBlocklist, items, itemEvents, settings, tacModels, type ImeiCheck, type OfficialCheck } from "@/db/schema";
@@ -100,7 +100,7 @@ export async function prepareItem(db: Db, a: Actor, raw: unknown, opts: { offici
   const track = def.kind;
   const branches = await getBranches(db);
   if (input.branch && !branches.includes(input.branch)) throw new AppError(`La sede «${input.branch}» no existe: créala en Configuración → Categorías y sedes`, "invalid");
-  const branch = input.branch || (await branchName(db));
+  const branch = input.branch || (a.branch && branches.includes(a.branch) ? a.branch : await branchName(db));
   let check: ImeiCheck | null = null;
   let verifyNote: { text: string; tone: string } | null = null;
   let ally: typeof allies.$inferSelect | null = null;
@@ -357,5 +357,34 @@ export async function moveItemBranch(db: Db, a: Actor, id: string, rawBranch: un
     await tx.update(items).set({ branch }).where(eq(items.id, id));
     await addEvent(tx, id, a, "Traslado de sede", `${it.branch || "—"} → ${branch}`, "info");
     await logFeed(tx, a, "owner", "📦", `<b>${esc(uname(it))}</b> trasladado de ${esc(it.branch || "—")} a ${esc(branch)} · ${esc(a.name)}`);
+  });
+}
+
+/**
+ * Traslada muchos productos de una vez a otra sede (p. ej. para surtir una tienda nueva).
+ * Se indican por id o por IMEI/serial. Los que ya están en esa sede, los vendidos y los que no existen se informan y se saltan.
+ */
+export async function moveItemsBranch(db: Db, a: Actor, raw: unknown) {
+  need(a, "inv_edit");
+  const v = z.object({ branch: z.string().trim().min(1, "Elige la sede"), refs: z.array(z.string().trim().min(1)).max(300).default([]) }).parse(raw);
+  const refs = [...new Set(v.refs)];
+  if (!refs.length) throw new AppError("Elige o escanea al menos un producto", "invalid");
+  if (!(await getBranches(db)).includes(v.branch)) throw new AppError("Esa sede no existe", "invalid");
+  return db.transaction(async (tx) => {
+    const rows = await tx.select().from(items).where(or(inArray(items.id, refs), inArray(items.serial, refs), inArray(items.serial2, refs))).for("update");
+    const skipped: { ref: string; why: string }[] = [];
+    for (const r of refs) if (!rows.some((it) => it.id === r || it.serial === r || it.serial2 === r)) skipped.push({ ref: r, why: "no hay un producto con ese código o IMEI" });
+    const moved: string[] = [];
+    const from = new Set<string>();
+    for (const it of rows) {
+      if (it.status === "Vendido") { skipped.push({ ref: uname(it), why: "ya está vendido" }); continue; }
+      if (it.branch === v.branch) { skipped.push({ ref: uname(it), why: `ya está en ${v.branch}` }); continue; }
+      await tx.update(items).set({ branch: v.branch }).where(eq(items.id, it.id));
+      await addEvent(tx, it.id, a, "Traslado de sede", `${it.branch || "—"} → ${v.branch}`, "info");
+      from.add(it.branch || "—");
+      moved.push(it.id);
+    }
+    if (moved.length) await logFeed(tx, a, "owner", "📦", `<b>${moved.length}</b> producto${moved.length !== 1 ? "s" : ""} trasladado${moved.length !== 1 ? "s" : ""} de ${[...from].map(esc).join(", ")} a <b>${esc(v.branch)}</b> · ${esc(a.name)}`);
+    return { moved: moved.length, skipped };
   });
 }
