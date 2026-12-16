@@ -240,7 +240,7 @@ export async function saveCategories(db: Db, a: Actor, raw: unknown) {
 
 const branchInput = z.object({
   main: z.string().trim().min(2, "Elige la sede principal").max(40),
-  list: z.array(z.object({ name: z.string().trim().min(2, "Cada sede necesita un nombre (mínimo 2 letras)").max(40), from: z.string().trim().max(40).optional(), address: z.string().trim().max(120).optional(), city: z.string().trim().max(60).optional(), phone: z.string().trim().max(40).optional(), whatsapp: z.string().trim().max(40).optional() })).min(1, "Deja al menos una sede").max(20),
+  list: z.array(z.object({ name: z.string().trim().min(2, "Cada sede necesita un nombre (mínimo 2 letras)").max(40), from: z.string().trim().max(40).optional(), address: z.string().trim().max(120).optional(), city: z.string().trim().max(60).optional(), phone: z.string().trim().max(40).optional(), whatsapp: z.string().trim().max(40).optional(), prefix: z.string().trim().max(10).regex(/^[A-Za-z0-9-]*$/, "El prefijo solo admite letras, números y guion").optional(), next: z.coerce.number().int().min(1).max(99_999_999).optional() })).min(1, "Deja al menos una sede").max(20),
 });
 /** Sedes del negocio (la lista completa): agregar, renombrar (se actualizan sus productos y ventas), elegir la principal y quitar las vacías. */
 export async function saveBranches(db: Db, a: Actor, raw: unknown) {
@@ -251,6 +251,9 @@ export async function saveBranches(db: Db, a: Actor, raw: unknown) {
   if (!names.includes(v.main)) throw new AppError("La sede principal debe estar en la lista", "invalid");
   return db.transaction(async (tx) => {
     const [cur] = await tx.select().from(settings).where(eq(settings.id, 1)).for("update");
+    const prefixes = v.list.map((x) => (x.prefix ?? "").toLowerCase()).filter(Boolean);
+    if (new Set(prefixes).size !== prefixes.length) throw new AppError("Dos sedes tienen el mismo prefijo de factura", "invalid");
+    if (cur && prefixes.includes((cur.invPrefix ?? "").toLowerCase())) throw new AppError(`El prefijo «${cur.invPrefix}» ya es el de la numeración general: usa otro para la sede`, "invalid");
     const before = [...new Set([cur?.branch ?? "Tienda principal", ...(cur?.branches ?? [])])];
     const renames: [string, string][] = v.list.filter((x) => x.from && x.from !== x.name && before.includes(x.from)).map((x) => [x.from!, x.name]);
     for (const [from, to] of renames) {
@@ -259,6 +262,7 @@ export async function saveBranches(db: Db, a: Actor, raw: unknown) {
       await tx.update(users).set({ branch: to }).where(eq(users.branch, from));
       await tx.update(cashMoves).set({ branch: to }).where(eq(cashMoves.branch, from));
       await tx.update(cashCloses).set({ branch: to }).where(eq(cashCloses.branch, from));
+      await tx.update(counters).set({ key: `invoice:${to}` }).where(eq(counters.key, `invoice:${from}`));
     }
     const origin = new Set(v.list.map((x) => x.from).filter(Boolean) as string[]);
     for (const b of before) {
@@ -267,8 +271,14 @@ export async function saveBranches(db: Db, a: Actor, raw: unknown) {
       if (n > 0) throw new AppError(`La sede «${b}» tiene ${n} producto${n !== 1 ? "s" : ""}: trasládalos a otra sede antes de quitarla`, "invalid");
     }
     const info: Record<string, { address?: string; city?: string; phone?: string; whatsapp?: string }> = {};
-    for (const x of v.list) { const i = { address: x.address, city: x.city, phone: x.phone, whatsapp: x.whatsapp }; if (Object.values(i).some(Boolean)) info[x.name] = Object.fromEntries(Object.entries(i).filter(([, y]) => y)); }
+    for (const x of v.list) { const i = { address: x.address, city: x.city, phone: x.phone, whatsapp: x.whatsapp, prefix: x.prefix }; if (Object.values(i).some(Boolean)) info[x.name] = Object.fromEntries(Object.entries(i).filter(([, y]) => y)); }
     for (const b of before) if (!origin.has(b) && !names.includes(b)) await tx.update(users).set({ branch: "" }).where(eq(users.branch, b));
+    for (const x of v.list) {
+      if (!x.prefix || x.next === undefined) continue;
+      const [dup] = await tx.select({ id: sales.id }).from(sales).where(eq(sales.no, x.prefix + x.next)).limit(1);
+      if (dup) throw new AppError(`Ya existe una venta con el número ${x.prefix}${x.next}`, "conflict");
+      await tx.insert(counters).values({ key: `invoice:${x.name}`, value: x.next - 1 }).onConflictDoUpdate({ target: counters.key, set: { value: x.next - 1 } });
+    }
     await tx.update(settings).set({ branch: v.main, branches: names.filter((n) => n !== v.main), branchInfo: info }).where(eq(settings.id, 1));
     const added = names.filter((n) => !before.includes(n) && !renames.some(([, t]) => t === n));
     const removed = before.filter((b) => !origin.has(b) && !names.includes(b));

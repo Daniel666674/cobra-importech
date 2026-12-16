@@ -1,3 +1,5 @@
+import { SedeBar } from "@/components/sede-bar";
+import { inBranch, sedeScope } from "@/lib/sedes";
 import Link from "next/link";
 import { getDb } from "@/db";
 import { clients, settings } from "@/db/schema";
@@ -13,12 +15,15 @@ export const dynamic = "force-dynamic";
 
 /** Ventas que quedaron con saldo sin cobrar: cuánto falta, desde cuándo y quién debe. */
 export default async function PorCobrar({ searchParams }: PageProps<"/cobrar">) {
-  await requireMe("sell");
+  const me = await requireMe("sell");
   const sp = await searchParams;
   const edad = (Array.isArray(sp.edad) ? sp.edad[0] : sp.edad) ?? "";
   const orden = (Array.isArray(sp.orden) ? sp.orden[0] : sp.orden) ?? "antiguo";
   const db = await getDb();
-  const [all, cl, [cfg]] = await Promise.all([receivables(db), db.select().from(clients), db.select().from(settings).limit(1)]);
+  const [all0, cl, [cfg]] = await Promise.all([receivables(db), db.select().from(clients), db.select().from(settings).limit(1)]);
+  const sedes = [cfg.branch, ...(cfg.branches ?? [])];
+  const sede = sedeScope((Array.isArray(sp.sede) ? sp.sede[0] : sp.sede), me.branch, sedes);
+  const all = sede ? all0.filter((s) => inBranch(s.branch, sede, cfg.branch)) : all0;
   const BUCKETS: [string, string, number, number][] = [["0-7", "Hasta 7 días", 0, 7], ["8-30", "8 a 30 días", 8, 30], ["31-60", "31 a 60 días", 31, 60], ["61+", "Más de 60 días", 61, 1e9]];
   const inB = (s: { t: number }, b: [string, string, number, number]) => { const d = daysAgo(s.t); return d >= b[2] && d <= b[3]; };
   const cur = BUCKETS.find((b) => b[0] === edad);
@@ -28,6 +33,7 @@ export default async function PorCobrar({ searchParams }: PageProps<"/cobrar">) 
   const methods = enabledMethods(cfg);
   return (
     <>
+      <SedeBar path="/cobrar" sede={sede} sedes={sedes} />
       <PageHeader title="Por cobrar" subtitle={`${rows.length} venta${rows.length !== 1 ? "s" : ""} con saldo · ${fmt(total)}`} />
       <div className="mb-3 flex flex-wrap items-center gap-1.5">
         <Link href={`/cobrar${orden === "monto" ? "?orden=monto" : ""}`} className={`btn sm ${!cur ? "primary" : ""}`}>Todas · {all.length}</Link>

@@ -1,8 +1,10 @@
+import { SedeBar } from "@/components/sede-bar";
+import { inBranch, sedeScope } from "@/lib/sedes";
 import { ScanSearch } from "@/components/scan-search";
 import Link from "next/link";
 import { desc } from "drizzle-orm";
 import { getDb } from "@/db";
-import { claims, clients, sales } from "@/db/schema";
+import { claims, clients, sales, settings } from "@/db/schema";
 import { Chip, Empty, PageHeader } from "@/components/ui";
 import { fdate, fdatey } from "@/lib/format";
 import { lineNet, warrEnd, warrLeft } from "@/lib/sales";
@@ -10,12 +12,17 @@ import { requireMe } from "@/server/session";
 import { ClaimActions } from "./claim-actions";
 
 export default async function Garantias({ searchParams }: PageProps<"/garantias">) {
-  await requireMe("sell");
+  const me = await requireMe("sell");
   const sp = await searchParams;
   const f = (Array.isArray(sp.f) ? sp.f[0] : sp.f) ?? "vigente";
   const q = ((Array.isArray(sp.q) ? sp.q[0] : sp.q) ?? "").toLowerCase().replace(/\s+/g, "");
   const db = await getDb();
-  const [cl0, ss, cls] = await Promise.all([db.select().from(claims).orderBy(desc(claims.t)), db.select().from(sales).orderBy(desc(sales.t)), db.select({ id: clients.id, name: clients.name }).from(clients)]);
+  const [cl00, ss0, cls, [cfg]] = await Promise.all([db.select().from(claims).orderBy(desc(claims.t)), db.select().from(sales).orderBy(desc(sales.t)), db.select({ id: clients.id, name: clients.name }).from(clients), db.select().from(settings).limit(1)]);
+  const sedes = [cfg.branch, ...(cfg.branches ?? [])];
+  const sede = sedeScope((Array.isArray(sp.sede) ? sp.sede[0] : sp.sede), me.branch, sedes);
+  const ss = sede ? ss0.filter((s) => inBranch(s.branch, sede, cfg.branch)) : ss0;
+  const ids = new Set(ss.map((s) => s.id));
+  const cl0 = sede ? cl00.filter((c) => ids.has(c.sale)) : cl00;
   const cn = new Map(cls.map((c) => [c.id, c.name]));
   const rf = (Array.isArray(sp.r) ? sp.r[0] : sp.r) ?? "abiertos";
   const cl = cl0.filter((c) => rf === "todos" || (rf === "resueltos" ? c.status === "Resuelto" : c.status !== "Resuelto"));
@@ -29,6 +36,7 @@ export default async function Garantias({ searchParams }: PageProps<"/garantias"
   const rows = filtered.slice(0, limit);
   return (
     <>
+      <SedeBar path="/garantias" sede={sede} sedes={sedes} />
       <PageHeader title="Garantías" subtitle="Cobertura de cada producto vendido y reclamos abiertos" />
       {cl.length > 0 && (
         <div className="card mb-4 overflow-x-auto">

@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "@/db";
 import { allies, allyMoves, imeiBlocklist, items, itemEvents, settings, tacModels, type ImeiCheck, type OfficialCheck } from "@/db/schema";
@@ -345,15 +345,42 @@ export async function saveInspection(db: Db, a: Actor, id: string, raw: unknown)
   await addEvent(db, id, a, "Inspección registrada", inspectionSummary(ins), Object.values(ins.checks).includes("falla") || ins.icloud === "bloqueado" ? "warn" : "ok");
 }
 
-/** Traslada un producto de una sede a otra y deja constancia en su historial. */
-export async function moveItemBranch(db: Db, a: Actor, id: string, rawBranch: unknown) {
+/** Pasa `n` unidades de un accesorio (de la cantidad que tiene) a otra sede: se suman a la misma referencia de allá o se crea una. */
+async function transferQty(tx: Db, a: Actor, it: typeof items.$inferSelect, branch: string, n: number) {
+  const [dest] = await tx.select().from(items).where(and(eq(items.branch, branch), eq(items.track, "qty"), eq(items.name, it.name), eq(items.spec, it.spec), eq(items.color, it.color), eq(items.cond, it.cond), eq(items.cat, it.cat), eq(items.ally, it.ally), eq(items.cost, it.cost), eq(items.price, it.price), ne(items.status, "Vendido"))).limit(1).for("update");
+  await tx.update(items).set({ qty: it.qty - n }).where(eq(items.id, it.id));
+  let destId: string;
+  if (dest) {
+    destId = dest.id;
+    await tx.update(items).set({ qty: dest.qty + n }).where(eq(items.id, dest.id));
+  } else {
+    const k = await nextCounter(tx, "item");
+    destId = "I-" + String(k).padStart(4, "0");
+    await tx.insert(items).values({ ...it, id: destId, sku: it.sku.replace(/-\d+$/, "") + "-" + String(k).padStart(4, "0"), qty: n, branch });
+  }
+  await addEvent(tx, it.id, a, "Traslado de sede", `${n} unidad${n !== 1 ? "es" : ""} ${it.branch || "—"} → ${branch} (quedan ${it.qty - n})`, "info");
+  await addEvent(tx, destId, a, "Traslado de sede", `Llegaron ${n} unidad${n !== 1 ? "es" : ""} desde ${it.branch || "—"}`, "info");
+  return destId;
+}
+
+/** Traslada un producto de una sede a otra y deja constancia en su historial. En los accesorios por cantidad se puede pasar solo una parte. */
+export async function moveItemBranch(db: Db, a: Actor, id: string, rawBranch: unknown, rawQty?: unknown) {
   need(a, "inv_edit");
   const branch = z.string().trim().min(1, "Elige la sede").parse(rawBranch);
+  const qty = rawQty === undefined || rawQty === "" || rawQty === null ? undefined : z.coerce.number().int().min(1, "Indica cuántas unidades").parse(rawQty);
   if (!(await getBranches(db)).includes(branch)) throw new AppError("Esa sede no existe", "invalid");
   return db.transaction(async (tx) => {
     const [it] = await tx.select().from(items).where(eq(items.id, id)).for("update");
     if (!it) throw new AppError("Producto no encontrado", "notfound");
     if (it.branch === branch) throw new AppError(`Ya está en ${branch}`, "conflict");
+    if (qty !== undefined && isQty(it)) {
+      if (qty > it.qty) throw new AppError(`Solo hay ${it.qty} de «${it.name}» en ${it.branch}`, "conflict");
+      if (qty < it.qty) {
+        await transferQty(tx, a, it, branch, qty);
+        await logFeed(tx, a, "owner", "📦", `<b>${qty}</b> × ${esc(uname(it))} trasladadas de ${esc(it.branch || "—")} a ${esc(branch)} · ${esc(a.name)}`);
+        return;
+      }
+    }
     await tx.update(items).set({ branch }).where(eq(items.id, id));
     await addEvent(tx, id, a, "Traslado de sede", `${it.branch || "—"} → ${branch}`, "info");
     await logFeed(tx, a, "owner", "📦", `<b>${esc(uname(it))}</b> trasladado de ${esc(it.branch || "—")} a ${esc(branch)} · ${esc(a.name)}`);
@@ -367,7 +394,10 @@ export async function moveItemBranch(db: Db, a: Actor, id: string, rawBranch: un
 export async function moveItemsBranch(db: Db, a: Actor, raw: unknown) {
   need(a, "inv_edit");
   const v = z.object({ branch: z.string().trim().min(1, "Elige la sede"), refs: z.array(z.string().trim().min(1)).max(300).default([]) }).parse(raw);
-  const refs = [...new Set(v.refs)];
+  // «P-204*5» = 5 unidades de ese accesorio (sin «*N» pasan todas las que haya).
+  const parsed = v.refs.map((r) => { const m = /^(.+?)\s*\*\s*(\d+)$/.exec(r); return m ? { ref: m[1].trim(), n: +m[2] } : { ref: r, n: 0 }; });
+  const want = new Map(parsed.map((p) => [p.ref, p.n]));
+  const refs = [...want.keys()];
   if (!refs.length) throw new AppError("Elige o escanea al menos un producto", "invalid");
   if (!(await getBranches(db)).includes(v.branch)) throw new AppError("Esa sede no existe", "invalid");
   return db.transaction(async (tx) => {
@@ -379,6 +409,11 @@ export async function moveItemsBranch(db: Db, a: Actor, raw: unknown) {
     for (const it of rows) {
       if (it.status === "Vendido") { skipped.push({ ref: uname(it), why: "ya está vendido" }); continue; }
       if (it.branch === v.branch) { skipped.push({ ref: uname(it), why: `ya está en ${v.branch}` }); continue; }
+      const n = [it.id, it.serial, it.serial2].map((k) => want.get(k)).find((x) => x) ?? 0;
+      if (n && isQty(it)) {
+        if (n > it.qty) { skipped.push({ ref: uname(it), why: `solo hay ${it.qty}` }); continue; }
+        if (n < it.qty) { await transferQty(tx, a, it, v.branch, n); from.add(it.branch || "—"); moved.push(it.id); continue; }
+      }
       await tx.update(items).set({ branch: v.branch }).where(eq(items.id, it.id));
       await addEvent(tx, it.id, a, "Traslado de sede", `${it.branch || "—"} → ${v.branch}`, "info");
       from.add(it.branch || "—");

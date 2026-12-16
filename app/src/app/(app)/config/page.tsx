@@ -14,9 +14,10 @@ import { ConfigClient } from "./config-client";
 export default async function Config({ searchParams }: PageProps<"/config">) {
   await requireMe("settings");
   const db = await getDb();
-  const [[cfg], [inv], sources, [{ n: salesCount }], us, rs, its] = await Promise.all([
+  const [[cfg], [inv], seqs, sources, [{ n: salesCount }], us, rs, its] = await Promise.all([
     db.select().from(settings).limit(1),
     db.select().from(counters).where(eq(counters.key, "invoice")),
+    db.select().from(counters),
     importSources(db),
     db.select({ n: count() }).from(sales).where(eq(sales.source, "")),
     db.select({ active: users.active }).from(users),
@@ -49,7 +50,7 @@ export default async function Config({ searchParams }: PageProps<"/config">) {
         banks={cfg.banks}
         mailReady={mailConfigured()}
         checklist={checklist}
-        catalog={{ defs: catDefs(cfg.categories), used: its.reduce<Record<string, number>>((m, i) => ((m[i.cat] = (m[i.cat] ?? 0) + 1), m), {}), main: cfg.branch, branchInfo: cfg.branchInfo ?? {}, branches: [...new Set([cfg.branch, ...cfg.branches])], branchUsed: its.reduce<Record<string, number>>((m, i) => ((m[i.branch] = (m[i.branch] ?? 0) + 1), m), {}) }}
+        catalog={{ defs: catDefs(cfg.categories), used: its.reduce<Record<string, number>>((m, i) => ((m[i.cat] = (m[i.cat] ?? 0) + 1), m), {}), main: cfg.branch, branchInfo: cfg.branchInfo ?? {}, invNext: Object.fromEntries(seqs.filter((c) => c.key.startsWith("invoice:")).map((c) => [c.key.slice(8), c.value + 1])), branches: [...new Set([cfg.branch, ...cfg.branches])], branchUsed: its.reduce<Record<string, number>>((m, i) => ((m[i.branch] = (m[i.branch] ?? 0) + 1), m), {}) }}
         team={{ users: us.length, active: us.filter((u) => u.active).length, roles: rs.length }}
         salesCount={salesCount}
         sources={sources.map((s) => ({ ...s, total: Number(s.total), from: Number(s.from), to: Number(s.to) }))}

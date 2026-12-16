@@ -1,6 +1,7 @@
 import { bogotaToday, dayRange } from "@/server/caja";
 import { eq } from "drizzle-orm";
 import type { Db } from "@/db";
+import { inBranch } from "@/lib/sedes";
 import { claims, clients, items, orders, sales, settings, users } from "@/db/schema";
 import { DAY, daysAgo } from "@/lib/format";
 import { holdBal, holdLeft } from "@/lib/hold";
@@ -9,8 +10,13 @@ import { lineNet, saleCost, saleNet, saleVoid } from "@/lib/sales";
 
 export type Alert = { key: string; level: "bad" | "warn" | "info"; title: string; detail: string; href: string };
 
-export async function dashboard(db: Db, now = Date.now()) {
-  const [[st], its, ss, cl] = await Promise.all([db.select().from(settings).limit(1), db.select().from(items), db.select().from(sales), db.select().from(claims)]);
+/** `branch` vacío = todas las sedes. */
+export async function dashboard(db: Db, now = Date.now(), branch = "") {
+  const [[st], its0, ss0, cl0] = await Promise.all([db.select().from(settings).limit(1), db.select().from(items), db.select().from(sales), db.select().from(claims)]);
+  const its = branch ? its0.filter((i) => inBranch(i.branch, branch, st.branch)) : its0;
+  const ss = branch ? ss0.filter((s) => inBranch(s.branch, branch, st.branch)) : ss0;
+  const sids = new Set(ss.map((s) => s.id));
+  const cl = branch ? cl0.filter((c) => sids.has(c.sale)) : cl0;
   const stock = its.filter(inStock);
   const valid = ss.filter((s) => !saleVoid(s));
   // «Hoy» = el día calendario de Bogotá (UTC−5, sin horario de verano): de 00:00 a 24:00 hora local.

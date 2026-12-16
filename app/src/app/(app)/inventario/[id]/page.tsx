@@ -116,7 +116,7 @@ export default async function ItemPage({ params }: PageProps<"/inventario/[id]">
               <Link href={`/retomas/acta/${it.id}`} target="_blank" className="btn sm mt-3">🖨️ Ver e imprimir el acta</Link>
             </div>
           )}
-          {hasPerm(me, "inv_edit") && it.status !== "Vendido" && <MoveBranch id={it.id} current={it.branch} branches={branches} />}
+          {hasPerm(me, "inv_edit") && it.status !== "Vendido" && <MoveBranch id={it.id} current={it.branch} branches={branches} units={isQty(it) ? it.qty : undefined} />}
           <div className="card p-4">
             <h2 className="font-semibold mb-3">Historial</h2>
             <ol className="relative ml-2 space-y-4 border-l border-line pl-5">

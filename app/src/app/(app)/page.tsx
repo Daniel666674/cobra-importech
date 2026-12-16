@@ -3,6 +3,8 @@ import { getDb } from "@/db";
 import { PageHeader, FeedText } from "@/components/ui";
 import { fmt, fmtM, fdt } from "@/lib/format";
 import { hasPerm } from "@/server/auth";
+import { SedeBar } from "@/components/sede-bar";
+import { sedeScope } from "@/lib/sedes";
 import { requireMe } from "@/server/session";
 import { dashboard } from "@/server/reports";
 import { systemHealth } from "@/server/health";
@@ -17,7 +19,10 @@ export default async function Home({ searchParams }: PageProps<"/">) {
   const me = await requireMe();
   const sp = await searchParams;
   const db = await getDb();
-  const [d, feed, [cfg]] = await Promise.all([dashboard(db), hasPerm(me, "reports") ? recentFeed(db, 12) : Promise.resolve([]), db.select().from(settings).limit(1)]);
+  const [[cfg]] = await Promise.all([db.select().from(settings).limit(1)]);
+  const sedes = [cfg.branch, ...(cfg.branches ?? [])];
+  const sede = sedeScope(Array.isArray(sp.sede) ? sp.sede[0] : sp.sede, me.branch, sedes);
+  const [d, feed] = await Promise.all([dashboard(db, Date.now(), sede), hasPerm(me, "reports") ? recentFeed(db, 12) : Promise.resolve([])]);
   if (hasPerm(me, "settings")) {
     const h = await systemHealth(db);
     if (h.bad) d.alerts.unshift({ key: "health-bad", level: "bad", title: `${h.bad} inconsistencia${h.bad !== 1 ? "s" : ""} grave${h.bad !== 1 ? "s" : ""} en el sistema`, detail: "Hay datos que no cuadran entre inventario, ventas, caja o cartera. Revísalas.", href: "/salud" });
@@ -38,6 +43,7 @@ export default async function Home({ searchParams }: PageProps<"/">) {
   return (
     <>
       {sp.denied && <p className="chip bad !rounded-md mb-4">No tienes permiso para abrir esa sección.</p>}
+      <SedeBar path="/" sede={sede} sedes={sedes} />
       <PageHeader title={`Hola, ${me.name.split(" ")[0]}`} subtitle="Resumen de la tienda" />
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {kpis.map(([l, v, s, href]) => (
