@@ -6,6 +6,7 @@ import { CONDS, METHODS, noWarrantyOk, feeFor, surchargeOf } from "@/lib/catalog
 import { DAY, fmt } from "@/lib/format";
 import { holdBal, holdMin } from "@/lib/hold";
 import { isAvail, isQty, uname } from "@/lib/items";
+import { invoiceSeq } from "@/lib/sedes";
 import { lineNet, posTotals, saleNet } from "@/lib/sales";
 import { AppError, copField, addEvent, can, diffText, esc, logFeed, need, nextCounter, type Actor } from "./core";
 import { insertItem, prepareItem, type PreparedItem } from "./inventory";
@@ -110,6 +111,8 @@ export async function createSale(db: Db, a: Actor, raw: unknown) {
     const byId = new Map(rows.map((r) => [r.id, r]));
     const lines = input.lines.map((l) => ({ it: byId.get(l.item)!, qty: l.qty, price: l.price, warr: l.warr, gift: l.gift }));
     const saleBranch = sellBranch || lines[0]?.it.branch || cfg.branch || "";
+    // El stock de accesorios es de cada sede: no se descuenta el de la otra tienda (hay que trasladarlo primero).
+    for (const { it } of lines) if (isQty(it) && saleBranch && it.branch && it.branch !== saleBranch) throw new AppError(`«${it.name}» está en ${it.branch}, no en ${saleBranch}: pide que te lo trasladen o véndelo desde allá`, "conflict");
     const gifts: { it: typeof rows[number]; value: number; qty: number }[] = [];
     const priced: { id: string; price: number }[] = [];
     const repriced: { id: string; from: number; to: number }[] = [];
@@ -118,6 +121,7 @@ export async function createSale(db: Db, a: Actor, raw: unknown) {
       if (gift) {
         // Obsequio: descuenta del inventario pero figura en $0 (queda anotado lo que valía y quién lo regaló).
         if (it.id === input.holdItem) throw new AppError("Un apartado no se puede entregar como obsequio", "invalid");
+        if (it.cat !== "Accesorios") throw new AppError(`Solo los accesorios se pueden regalar: «${uname(it)}» es de ${it.cat}`, "invalid");
         if (isQty(it) ? qty > it.qty : qty !== 1) throw new AppError(isQty(it) ? `Solo hay ${it.qty} de «${it.name}»` : `«${uname(it)}» es un equipo único`, "conflict");
         gifts.push({ it, value: it.price, qty });
         it.price = 0;
@@ -163,21 +167,24 @@ export async function createSale(db: Db, a: Actor, raw: unknown) {
     const when = input.date ? Math.min(input.date, now) : now;
     const n = await nextCounter(tx, "sale");
     // Salta los números de factura que ya existen (p. ej. escritos a mano) para no duplicar.
-    let inv = await nextCounter(tx, "invoice");
+    const seq = invoiceSeq(cfg, saleBranch);
+    let inv = await nextCounter(tx, seq.key);
     for (let k = 0; k < 500; k++) {
-      const [dup] = await tx.select({ id: sales.id }).from(sales).where(eq(sales.no, (cfg.invPrefix ?? "FV-") + inv)).limit(1);
+      const [dup] = await tx.select({ id: sales.id }).from(sales).where(eq(sales.no, seq.prefix + inv)).limit(1);
       if (!dup) break;
-      inv = await nextCounter(tx, "invoice");
+      inv = await nextCounter(tx, seq.key);
     }
     const id = "S-" + String(n).padStart(4, "0");
-    const no = (cfg.invPrefix ?? "FV-") + inv;
+    const no = seq.prefix + inv;
     // Todo producto lleva garantía: la que se escribió en la venta, la del producto o, si no hay, la de su condición (mínimo 1 mes).
     const months = (cond: string, ...v: (number | undefined)[]) => v.find((x) => x != null && x > 0) ?? (cfg.warr[cond] > 0 ? cfg.warr[cond] : 1);
     const giftOf = new Map(gifts.map((g) => [g.it.id, g.value]));
+    const lowered = new Map(repriced.filter((r) => r.to < r.from).map((r) => [r.id, r.from]));
     const saleLines: SaleLine[] = lines.map(({ it, qty, warr: w }) => ({
       item: it.id, name: uname(it), color: it.color, cond: it.cond, serial: it.serial, ...(it.serial2 ? { serial2: it.serial2 } : {}), ...(it.batt != null ? { batt: it.batt } : {}), qty, price: it.price,
       cost: it.cost + (isQty(it) ? 0 : it.repairs || 0), warr: noWarrantyOk(it) ? (w ?? it.warr) : months(it.cond, w, it.warr), ret: 0, ...(it.ally ? { ally: it.ally } : {}), ...(it.sim ? { sim: it.sim } : {}),
       ...(giftOf.has(it.id) ? { gift: true, giftValue: giftOf.get(it.id)! } : {}),
+      ...(lowered.has(it.id) ? { listPrice: lowered.get(it.id)! } : {}),
     }));
     // Tienda proveedora escrita a mano: se busca por nombre y, si no existe, se crea sola como tienda aliada (consignación).
     const known = new Map((await tx.select().from(allies)).map((x) => [x.name.trim().toLowerCase(), x]));
@@ -259,6 +266,10 @@ export async function createSale(db: Db, a: Actor, raw: unknown) {
     if (T.pct > cfg.maxDisc) await logFeed(tx, a, "owner", "🚨", `Alerta al dueño: descuento de <b>${T.pct.toFixed(1)}%</b> en ${no} (${esc(input.discReason)}) · ${esc(a.name)}`);
     const giftCost = gifts.reduce((x, g) => x + g.qty * g.it.cost, 0);
     if (T.total < T.cost - giftCost) await logFeed(tx, a, "owner", "🚨", `Alerta al dueño: <b>venta bajo costo</b> en ${no} (${esc(a.name)})`);
+    for (const r of repriced.filter((x) => x.to < x.from)) {
+      const it = byId.get(r.id)!;
+      await logFeed(tx, a, "owner", "🏷️", `<b>Precio bajo</b> en ${no}: <b>${esc(uname(it))}</b> se vendió en ${fmt(r.to)} y el precio de lista es ${fmt(r.from)} (−${fmt(r.from - r.to)}, ${(((r.from - r.to) / r.from) * 100).toFixed(1)} %) · ${esc(a.name)}${r.to < it.cost ? " · <b>por debajo del costo</b>" : ""}`);
+    }
     for (const g of gifts) await logFeed(tx, a, "owner", "🎁", `Obsequio en ${no}: <b>${esc(uname(g.it))}</b>${g.qty > 1 ? ` ×${g.qty}` : ""} (valía ${fmt(g.value * g.qty)}, costo ${fmt(g.it.cost * g.qty)}) · ${esc(a.name)}`);
     for (const p of pays) if (p.holder) await logFeed(tx, a, "owner", "💳", `${esc(p.method)} de ${fmt(p.amount)} en ${no} a nombre de <b>${esc(p.holder.name)}</b>${p.holder.rel ? ` (${esc(p.holder.rel)})` : ""}${p.holder.doc ? ` · doc. ${esc(p.holder.doc)}` : ""} · la factura es de ${esc(client?.name ?? "mostrador")}`);
     for (const r of received) await logFeed(tx, a, "owner", "🔄", `Retoma en ${no}: <b>${esc(r.name)}</b> recibido por ${fmt(r.amount)} · ya está en inventario`);
@@ -557,7 +568,7 @@ export async function editSale(db: Db, a: Actor, saleId: string, raw: unknown) {
         if (l.item) throw new AppError(`«${l.name}» es del inventario: su cantidad se corrige con una devolución`, "invalid");
         if (e.qty < (l.ret || 0)) throw new AppError(`«${l.name}»: ya hay ${l.ret} devueltos`, "invalid");
       }
-      const next: SaleLine = { ...l, price: e.price, cost: e.cost, warr: e.warr > 0 ? e.warr : l.warr === 0 ? 0 : cfg.warr[l.cond] > 0 ? cfg.warr[l.cond] : 1, serial: e.serial, qty: e.qty ?? l.qty };
+      const next: SaleLine = { ...l, price: l.gift ? 0 : e.price, cost: e.cost, warr: e.warr > 0 ? e.warr : l.warr === 0 ? 0 : cfg.warr[l.cond] > 0 ? cfg.warr[l.cond] : 1, serial: e.serial, qty: e.qty ?? l.qty };
       if (e.serial2) next.serial2 = e.serial2; else delete next.serial2;
       if (e.batt != null) next.batt = e.batt; else delete next.batt;
       return next;

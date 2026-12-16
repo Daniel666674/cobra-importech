@@ -49,7 +49,7 @@ const SAMPLE_SALE = {
 const SAMPLE_CLIENT = { id: "x", name: "María Fernanda Gómez", doc: "1.020.345.678", phone: "3001234567", address: "Calle 10 # 5-20, Medellín", email: "maria@correo.com", notes: "" };
 
 export function ConfigClient({ initialTab, cfg, logo, numbering, warranty, methods, banks, sources, salesCount, mailReady, checklist, team, catalog }: {
-  catalog: { defs: CatDef[]; used: Record<string, number>; main: string; branchInfo: Record<string, { address?: string; city?: string; phone?: string; whatsapp?: string }>; branches: string[]; branchUsed: Record<string, number> };
+  catalog: { defs: CatDef[]; used: Record<string, number>; main: string; branchInfo: Record<string, { address?: string; city?: string; phone?: string; whatsapp?: string; prefix?: string }>; invNext: Record<string, number>; branches: string[]; branchUsed: Record<string, number> };
   checklist: { key: string; label: string; hint: string; tab: string; done: boolean }[];
   team: { users: number; active: number; roles: number };
   mailReady: boolean; initialTab: string; cfg: Cfg; logo: string;
@@ -73,7 +73,7 @@ export function ConfigClient({ initialTab, cfg, logo, numbering, warranty, metho
   const [search, setSearch] = useState("");
   const [cats, setCats] = useState(() => catalog.defs.map((d) => ({ ...d })));
   const [newCat, setNewCat] = useState({ name: "", kind: "unit" as "unit" | "qty", sku: "" });
-  const [sedes, setSedes] = useState(() => catalog.branches.map((b) => ({ name: b, from: b, address: catalog.branchInfo[b]?.address ?? "", city: catalog.branchInfo[b]?.city ?? "", phone: catalog.branchInfo[b]?.phone ?? "", whatsapp: catalog.branchInfo[b]?.whatsapp ?? "" })));
+  const [sedes, setSedes] = useState(() => catalog.branches.map((b) => ({ name: b, from: b, address: catalog.branchInfo[b]?.address ?? "", city: catalog.branchInfo[b]?.city ?? "", phone: catalog.branchInfo[b]?.phone ?? "", whatsapp: catalog.branchInfo[b]?.whatsapp ?? "", prefix: catalog.branchInfo[b]?.prefix ?? "", next: catalog.invNext[b] ? String(catalog.invNext[b]) : "" })));
   const [mainSede, setMainSede] = useState(catalog.main);
   const [rates, setRates] = useState<Record<string, string>>(() => Object.fromEntries(Object.entries(rateTable({ rates: cfg.tradeRates })).map(([k, x]) => [k, String(Math.round(x * 100))])));
   const [deds, setDeds] = useState(() => dedTable({ deds: cfg.tradeDeds }).map((d) => ({ ...d, pct: String(d.pct) })));
@@ -297,10 +297,14 @@ export function ConfigClient({ initialTab, cfg, logo, numbering, warranty, metho
             </div>
             <div className="grid gap-1.5 sm:grid-cols-2">
               {([["address", "Dirección de esta sede"], ["city", "Ciudad"], ["phone", "Teléfono"], ["whatsapp", "WhatsApp"]] as const).map(([k, ph]) => <input key={k} placeholder={ph} aria-label={`${ph} · ${x.name || "sede"}`} value={x[k]} onChange={(e) => setSedes(sedes.map((y, j) => (j === i ? { ...y, [k]: e.target.value } : y)))} />)}
+            </div>
+            <div className="grid gap-1.5 sm:grid-cols-2">
+              <input placeholder="Prefijo de factura propio (ej. NM-)" aria-label={`Prefijo de factura · ${x.name || "sede"}`} value={x.prefix} onChange={(e) => setSedes(sedes.map((y, j) => (j === i ? { ...y, prefix: e.target.value } : y)))} />
+              {x.prefix ? <input type="number" min={1} placeholder="Próximo número" aria-label={`Próximo número · ${x.name || "sede"}`} value={x.next} onChange={(e) => setSedes(sedes.map((y, j) => (j === i ? { ...y, next: e.target.value } : y)))} /> : <span className="note self-center">Sin prefijo propio usa la numeración general.</span>}
             </div></div>))}</div>
           <p className="note mt-1">Dirección, ciudad y teléfonos de cada sede: si los dejas vacíos, el comprobante usa los datos del negocio.</p>
           <p className="note mt-1">● = sede principal (donde entran los productos nuevos por defecto).</p>
-          <div className="mt-3 flex flex-wrap gap-2"><button className="btn" onClick={() => setSedes([...sedes, { name: "", from: "", address: "", city: "", phone: "", whatsapp: "" }])}>+ Agregar sede</button><button className="btn primary" disabled={busy} onClick={() => run(() => saveBranchesAction({ main: mainSede, list: sedes.map((x) => ({ name: x.name, from: x.from || undefined, address: x.address, city: x.city, phone: x.phone, whatsapp: x.whatsapp })) }), "Sedes guardadas")}>Guardar sedes</button></div>
+          <div className="mt-3 flex flex-wrap gap-2"><button className="btn" onClick={() => setSedes([...sedes, { name: "", from: "", address: "", city: "", phone: "", whatsapp: "", prefix: "", next: "" }])}>+ Agregar sede</button><button className="btn primary" disabled={busy} onClick={() => run(() => saveBranchesAction({ main: mainSede, list: sedes.map((x) => ({ name: x.name, from: x.from || undefined, address: x.address, city: x.city, phone: x.phone, whatsapp: x.whatsapp, prefix: x.prefix || undefined, next: x.prefix && x.next ? x.next : undefined })) }), "Sedes guardadas")}>Guardar sedes</button></div>
         </div>
       </div>}
 

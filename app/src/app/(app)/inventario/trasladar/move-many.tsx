@@ -13,7 +13,7 @@ export function MoveMany({ sedes, defaultSede }: { sedes: string[]; defaultSede:
   const refs = [...new Set(text.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean))];
   return (
     <div className="card max-w-2xl space-y-3 p-4">
-      <p className="note">Escribe, escanea o pega un IMEI/serial (o el código del producto, como <b>P-123</b>) por línea. Todos pasan a la sede que elijas y queda anotado en el historial de cada uno.</p>
+      <p className="note">Escribe, escanea o pega un IMEI/serial (o el código del producto, como <b>I-0123</b>) por línea. Para pasar solo una parte de un accesorio escribe <b>I-0123*5</b> (5 unidades); sin «*» pasan todas. Todos pasan a la sede que elijas y queda anotado en el historial de cada uno.</p>
       <div className="max-w-xs"><label className="lb" htmlFor="mv-sede">Pasan a la sede</label><select id="mv-sede" value={branch} onChange={(e) => setBranch(e.target.value)}>{sedes.map((b) => <option key={b}>{b}</option>)}</select></div>
       <textarea rows={10} aria-label="IMEI, seriales o códigos" placeholder={"356789123456789\n356111111111119\nP-204"} value={text} onChange={(e) => setText(e.target.value)} className="font-mono" />
       <p className="note">{refs.length} producto{refs.length !== 1 ? "s" : ""} en la lista</p>

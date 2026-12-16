@@ -22,7 +22,7 @@ beforeAll(async () => {
   await db.insert(clients).values({ id: clientId, name: "Marta Gómez", doc: "52111222", phone: "3151112233", email: "", notes: "" });
 });
 const phone = async () => (await db.select().from(items)).find((i) => i.status === "En vitrina" && i.track === "unit" && i.price > 3_000_000 && !i.ally)!;
-const acc = async () => (await db.select().from(items)).find((i) => i.track === "qty" && i.qty >= 3 && i.price > 0)!;
+const acc = async () => (await db.select().from(items)).find((i) => i.cat === "Accesorios" && i.track === "qty" && i.qty >= 3 && i.price > 0)!;
 
 describe("obsequio", () => {
   it("descuenta del inventario pero figura en $0, sin alarma de venta bajo costo", async () => {

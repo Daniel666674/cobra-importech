@@ -67,8 +67,8 @@ export async function saveInspectionAction(id: string, data: unknown) {
   return act((db, a) => saveInspection(db, a, id, data), ["/inventario"]);
 }
 
-export async function moveItemBranchAction(id: string, branch: string) {
-  return act(async (db, a) => { await moveItemBranch(db, a, id, branch); }, ["/inventario", "/"]);
+export async function moveItemBranchAction(id: string, branch: string, qty?: number | string) {
+  return act(async (db, a) => { await moveItemBranch(db, a, id, branch, qty); }, ["/inventario", "/"]);
 }
 
 export async function moveItemsBranchAction(data: unknown) {

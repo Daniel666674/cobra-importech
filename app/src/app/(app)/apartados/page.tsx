@@ -1,3 +1,5 @@
+import { SedeBar } from "@/components/sede-bar";
+import { inBranch, sedeScope } from "@/lib/sedes";
 import Link from "next/link";
 import { desc, eq, isNotNull } from "drizzle-orm";
 import { getDb } from "@/db";
@@ -12,7 +14,7 @@ import { waLink } from "@/lib/whatsapp";
 import { HoldActions } from "./hold-actions";
 
 export default async function Apartados({ searchParams }: PageProps<"/apartados">) {
-  await requireMe("credit");
+  const me = await requireMe("credit");
   const sp = await searchParams;
   const f = (Array.isArray(sp.f) ? sp.f[0] : sp.f) ?? "";
   const orden = (Array.isArray(sp.o) ? sp.o[0] : sp.o) ?? "vence";
@@ -26,7 +28,9 @@ export default async function Apartados({ searchParams }: PageProps<"/apartados"
   ]);
   const methods = enabledMethods(cfg);
   const cn = new Map(cl.map((c) => [c.id, c]));
-  const all = its.filter((i) => i.hold);
+  const sedes = [cfg.branch, ...(cfg.branches ?? [])];
+  const sede = sedeScope((Array.isArray(sp.sede) ? sp.sede[0] : sp.sede), me.branch, sedes);
+  const all = its.filter((i) => i.hold && (!sede || inBranch(i.branch, sede, cfg.branch)));
   const B: [string, string, (i: (typeof all)[number]) => boolean][] = [["vencidos", "Vencidos", (i) => holdLeft(i.hold!) < 0], ["pronto", "Vencen en 2 días o menos", (i) => holdLeft(i.hold!) >= 0 && holdLeft(i.hold!) <= 2], ["semana", "Vencen en la semana", (i) => holdLeft(i.hold!) >= 0 && holdLeft(i.hold!) <= 7], ["casi", "Casi pagados (80 %+)", (i) => i.price > 0 && i.hold!.abono / i.price >= 0.8]];
   const cur = B.find((b) => b[0] === f);
   const rows = all.filter((i) => (!cur || cur[2](i)) && (!cliente || i.hold!.client === cliente)).sort((a, b) => (orden === "saldo" ? holdBal(b.price, b.hold!) - holdBal(a.price, a.hold!) : orden === "cliente" ? (cn.get(a.hold!.client)?.name ?? "").localeCompare(cn.get(b.hold!.client)?.name ?? "") : a.hold!.expires - b.hold!.expires));
@@ -35,6 +39,7 @@ export default async function Apartados({ searchParams }: PageProps<"/apartados"
   const total = rows.reduce((a, i) => a + holdBal(i.price, i.hold!), 0);
   return (
     <>
+      <SedeBar path="/apartados" sede={sede} sedes={sedes} />
       <PageHeader title="Apartados" subtitle="Equipos separados con abono. Se cierran como venta o se liberan." actions={<Link className="btn primary" href="/venta?mode=apartado">🔒 Nuevo apartado</Link>} />
       <div className="mb-3 flex flex-wrap items-center gap-1.5">
         <Link href={qs({ f: "" })} className={`btn sm ${!cur ? "primary" : ""}`}>Todos · {all.length}</Link>

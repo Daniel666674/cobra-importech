@@ -144,7 +144,7 @@ export function PosClient({ items, clients, cfg, can, start, warr, allies, quote
     setLines((ls) => {
       const ex = ls.find((l) => l.id === id);
       if (ex) return isQty(it) ? ls.map((l) => (l.id === id ? { ...l, qty: Math.min(it.qty, l.qty + 1) } : l)) : ls;
-      return [...ls, { id, qty: 1, ...(giftMode && !hold && !finishing ? { gift: true } : {}) }];
+      return [...ls, { id, qty: 1, ...(giftMode && !hold && !finishing && byId.get(id)?.cat === "Accesorios" ? { gift: true } : {}) }];
     });
   };
   const toggleGift = (id: string) => setLines((ls) => ls.map((l) => (l.id === id ? { ...l, gift: !l.gift } : l)));
@@ -237,7 +237,7 @@ export function PosClient({ items, clients, cfg, can, start, warr, allies, quote
         {!finishing && !hold && (
           <div className={`flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5 ${giftMode ? "bg-green-bg" : ""}`}>
             <button type="button" aria-pressed={giftMode} onClick={() => setGiftMode(!giftMode)} className={`btn sm ${giftMode ? "primary" : ""}`}>🎁 {giftMode ? "Modo obsequio activo" : "Obsequio"}</button>
-            <span className="note">{giftMode ? "Lo que toques se agrega como regalo: descuenta del inventario y sale en $0 en la factura." : "Toca para regalar un producto (descuenta del inventario y figura en $0)."}</span>
+            <span className="note">{giftMode ? "Los accesorios que toques se agregan como regalo: descuentan del inventario y salen en $0 en la factura." : "Solo para accesorios: se regalan descontando del inventario y figuran en $0."}</span>
           </div>
         )}
         {sedes.length > 1 && <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5"><label className="lb !mb-0" htmlFor="pos-sede">📍 Vendiendo desde</label><select id="pos-sede" className="!w-auto" value={sede} onChange={(e) => setSede(e.target.value)}>{sedes.map((b) => <option key={b}>{b}</option>)}</select><span className="note">La venta y el dinero quedan en esta sede. Si buscas, ves también lo de la otra sede; si vendes un equipo que está allá, se traslada solo.</span></div>}
@@ -255,7 +255,7 @@ export function PosClient({ items, clients, cfg, can, start, warr, allies, quote
                 <b className="text-[19px] tabular-nums">{i.price ? fmt(i.price) : <span className="chip warn">Sin precio</span>}</b>
                 <span className="note mono">{isQty(i) ? `${i.qty} uds.` : i.serial ? `•••${i.serial.slice(-5)}` : ""}</span>
               </div>
-              <span className="mt-2 text-[13px] font-semibold">{giftMode && !hold ? "🎁 Agregar como obsequio" : "+ Agregar"}</span>
+              <span className="mt-2 text-[13px] font-semibold">{giftMode && !hold && i.cat === "Accesorios" ? "🎁 Agregar como obsequio" : "+ Agregar"}</span>
             </button>
           ))}
           {!filtered.length && <p className="note p-4">No hay productos disponibles con esa búsqueda. Si es un producto que no está en el inventario, usa «+ Producto fuera de inventario».</p>}
@@ -297,7 +297,7 @@ export function PosClient({ items, clients, cfg, can, start, warr, allies, quote
                   <input type="number" min={it.cat === "Accesorios" ? 0 : 1} max={60} className="!w-16" aria-label={`Garantía en meses de ${it.name}`} title="Garantía (meses); en accesorios 0 = sin garantía" placeholder={it.cat === "Accesorios" ? (it.warr > 0 ? `${it.warr} m` : "sin") : `${it.warr > 0 ? it.warr : (warr[it.cond] > 0 ? warr[it.cond] : 1)} m`} value={warrTyped[it.id] ?? ""} onChange={(e) => setWarrTyped({ ...warrTyped, [it.id]: e.target.value })} />
                   {isQty(it) && <input type="number" aria-label="Cantidad" className="!w-16" min={1} max={it.qty} value={l.qty} onChange={(e) => setQty(l.id, +e.target.value)} />}
                   <b className="tabular-nums w-24 text-right">{gift ? <span className="chip ok">Obsequio</span> : fmt(it.price * l.qty)}</b>
-                  {!finishing && !hold && <button type="button" className={`btn sm ${gift ? "primary" : ""}`} aria-pressed={gift} title={gift ? "Quitar el obsequio: vuelve a su precio" : "Regalar este producto: descuenta del inventario y sale en $0"} aria-label={`${gift ? "Quitar obsequio de" : "Regalar"} ${it.name}`} onClick={() => toggleGift(l.id)}>🎁</button>}
+                  {!finishing && !hold && it.cat === "Accesorios" && <button type="button" className={`btn sm ${gift ? "primary" : ""}`} aria-pressed={gift} title={gift ? "Quitar el obsequio: vuelve a su precio" : "Regalar este producto: descuenta del inventario y sale en $0"} aria-label={`${gift ? "Quitar obsequio de" : "Regalar"} ${it.name}`} onClick={() => toggleGift(l.id)}>🎁</button>}
                   {!(finishing && finishing.id === l.id) && <button type="button" className="btn sm" aria-label={`Quitar ${it.name}`} onClick={() => setLines((ls) => ls.filter((x) => x.id !== l.id))}>✕</button>}
                 </li>
               ))}

@@ -47,6 +47,8 @@ export type SaleLine = {
   /** Obsequio: sale del inventario pero figura en $0 en la factura. `giftValue` = lo que valía. */
   gift?: boolean;
   giftValue?: number;
+  /** Precio de lista del producto cuando se vendió más barato (el empleado bajó el precio en la caja). */
+  listPrice?: number;
 };
 /** Revisión del equipo (qué funciona y qué no, bloqueos, región, garantía de Apple). */
 export type Inspection = {
@@ -119,7 +121,7 @@ export const settings = pgTable("settings", {
   /** Texto legal opcional del comprobante (resolución de facturación, etc.). */
   legalNote: text("legal_note").notNull().default(""),
   /** Datos propios de cada sede para el comprobante (dirección, ciudad, teléfono, WhatsApp); vacío = los del negocio. */
-  branchInfo: jsonb("branch_info").$type<Record<string, { address?: string; city?: string; phone?: string; whatsapp?: string }>>().notNull().default({}),
+  branchInfo: jsonb("branch_info").$type<Record<string, { address?: string; city?: string; phone?: string; whatsapp?: string; /** Prefijo propio de factura; con él la sede lleva su propio consecutivo. */ prefix?: string }>>().notNull().default({}),
   invPrefix: text("inv_prefix").notNull().default("FV-"),
   invTitle: text("inv_title").notNull().default("Comprobante de venta"),
   /** Condiciones de garantía del comprobante; vacío = texto por defecto. */
