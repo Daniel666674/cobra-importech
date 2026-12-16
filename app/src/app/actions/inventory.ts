@@ -74,7 +74,3 @@ export async function moveItemBranchAction(id: string, branch: string, qty?: num
 export async function moveItemsBranchAction(data: unknown) {
   return act((db, a) => moveItemsBranch(db, a, data), ["/inventario", "/"]);
 }
-
-export async function moveItemsBranchAction(data: unknown) {
-  return act((db, a) => moveItemsBranch(db, a, data), ["/inventario", "/"]);
-}
