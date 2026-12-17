@@ -7,7 +7,7 @@ import { SedeBar } from "@/components/sede-bar";
 import { fdt, fmt } from "@/lib/format";
 import { inBranch, sedeScope } from "@/lib/sedes";
 import { hasPerm } from "@/server/auth";
-import { mailConfigured } from "@/server/mail";
+import { mailConfigured, mailSince } from "@/server/mail";
 import { requireMe } from "@/server/session";
 import { MailRow, RetryAll } from "./mail-actions";
 
@@ -19,7 +19,7 @@ export default async function Correos({ searchParams }: PageProps<"/correos">) {
   const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
   const f = one(sp.f) ?? "todos";
   const db = await getDb();
-  const since = Date.now() - 60 * 86_400_000;
+  const since = mailSince();
   const [rows0, cls, [cfg]] = await Promise.all([db.select().from(sales).where(gte(sales.t, since)).orderBy(desc(sales.t)).limit(600), db.select({ id: clients.id, name: clients.name, email: clients.email }).from(clients), db.select().from(settings).limit(1)]);
   const sedes = [cfg.branch, ...(cfg.branches ?? [])];
   const sede = sedeScope(one(sp.sede), me.branch, sedes);

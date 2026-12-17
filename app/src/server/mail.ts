@@ -109,3 +109,6 @@ export async function retryFailedMail(db: Db, by: Actor | null) {
   for (const r of rows) if ((await sendReceiptEmail(db, r.id, { by })).ok) ok++;
   return { tried: rows.length, ok };
 }
+
+/** Desde cuándo se muestran los correos en la pantalla «Correos enviados». */
+export const mailSince = (days = 60) => Date.now() - days * 86_400_000;
