@@ -184,6 +184,8 @@ export const clients = pgTable("clients", {
   /** Dirección del cliente (aparece en el comprobante). */
   address: text("address").notNull().default(""),
   notes: text("notes").notNull().default(""),
+  /** El cliente pidió no recibir comprobantes por correo. */
+  noMail: boolean("no_mail").notNull().default(false),
 });
 
 export const items = pgTable("items", {
@@ -262,6 +264,12 @@ export const sales = pgTable("sales", {
   source: text("source").notNull().default(""),
   /** Llave para no importar dos veces la misma venta. */
   extKey: text("ext_key").notNull().default(""),
+  /** Envío del comprobante por correo: '' sin intentar · sent · failed · skipped (cliente sin correo o sin autorización). */
+  mailStatus: text("mail_status").notNull().default(""),
+  mailTo: text("mail_to").notNull().default(""),
+  mailAt: ms("mail_at"),
+  mailTries: integer("mail_tries").notNull().default(0),
+  mailError: text("mail_error").notNull().default(""),
 }, (t) => [index("sales_ext_key").on(t.extKey), index("sales_t").on(t.t), index("sales_branch_t").on(t.branch, t.t)]);
 
 export const orders = pgTable("orders", {

@@ -378,6 +378,7 @@ export function PosClient({ items, clients, cfg, can, start, warr, allies, quote
               <input placeholder="Celular" value={nc.phone} onChange={(e) => setNc({ ...nc, phone: e.target.value })} />
               <input className="col-span-2" placeholder="Dirección" aria-label="Dirección del cliente" value={nc.address} onChange={(e) => setNc({ ...nc, address: e.target.value })} />
               <input className="col-span-2" placeholder="Correo" value={nc.email} onChange={(e) => setNc({ ...nc, email: e.target.value })} />
+              <p className="note col-span-2 -mt-1">📧 Con correo, la factura le llega sola al terminar la venta. Al dárnoslo, el cliente acepta recibirla por ahí.</p>
               <button type="button" className="btn sm col-span-2" onClick={() => setNewC(false)}>Usar un cliente existente</button>
             </div>
           )}

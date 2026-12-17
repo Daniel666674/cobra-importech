@@ -9,6 +9,9 @@ import { hasPerm } from "@/server/auth";
 import { requireMe } from "@/server/session";
 import { PosClient, type PosItem } from "./pos-client";
 
+/** El envío del comprobante por correo (con reintentos) corre después de responder: dale tiempo. */
+export const maxDuration = 60;
+
 export default async function Venta({ searchParams }: PageProps<"/venta">) {
   const me = await requireMe("sell");
   const sp = await searchParams;

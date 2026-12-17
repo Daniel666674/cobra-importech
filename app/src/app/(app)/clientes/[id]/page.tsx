@@ -33,7 +33,7 @@ export default async function ClienteDetalle({ params }: PageProps<"/clientes/[i
   return (
     <>
       <div className="mb-3"><Link href="/clientes" className="note hover:underline">← Clientes</Link></div>
-      <PageHeader title={c.name} subtitle={[c.doc, c.phone, c.address, c.email].filter(Boolean).join(" · ") || "Sin datos de contacto"} actions={<EditClient id={c.id} init={{ name: c.name, doc: c.doc, phone: c.phone, address: c.address, email: c.email, notes: c.notes }} />} />
+      <PageHeader title={c.name} subtitle={[c.doc, c.phone, c.address, c.email].filter(Boolean).join(" · ") || "Sin datos de contacto"} actions={<EditClient id={c.id} init={{ name: c.name, doc: c.doc, phone: c.phone, address: c.address, email: c.email, notes: c.notes, noMail: c.noMail }} />} />
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
         <div className="card p-4"><div className="note">Total comprado</div><div className="text-xl font-bold">{fmt(total)}</div></div>
         <div className="card p-4"><div className="note">Compras</div><div className="text-xl font-bold">{valid.length}</div><div className="note">ticket {fmt(valid.length ? total / valid.length : 0)}</div></div>

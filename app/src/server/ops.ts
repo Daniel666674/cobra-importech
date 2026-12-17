@@ -20,6 +20,8 @@ export const clientInput = z.object({
   doc: z.string().trim().default(""),
   address: z.string().trim().max(200, "La dirección es muy larga (máximo 200 caracteres)").default(""),
   notes: z.string().trim().default(""),
+  /** El cliente pidió no recibir comprobantes por correo. */
+  noMail: z.boolean().optional(),
 });
 export async function saveClient(db: Db, a: Actor, id: string | null, raw: unknown) {
   need(a, "clients");
@@ -27,7 +29,7 @@ export async function saveClient(db: Db, a: Actor, id: string | null, raw: unkno
   if (id) {
     const [before] = await db.select().from(clients).where(eq(clients.id, id));
     await db.update(clients).set(v).where(eq(clients.id, id));
-    const d = before ? diffText(before as never, v as never, { name: "Nombre", doc: "Documento", phone: "Teléfono", email: "Correo", address: "Dirección", notes: "Notas" }) : [];
+    const d = before ? diffText(before as never, v as never, { name: "Nombre", doc: "Documento", phone: "Teléfono", email: "Correo", address: "Dirección", notes: "Notas", noMail: "No recibir correos" }) : [];
     await logFeed(db, a, "owner", "👥", `Cliente <b>${esc(v.name)}</b> actualizado${d.length ? ": " + d.join(" · ") : ""} · ${esc(a.name)}`);
     return id;
   }

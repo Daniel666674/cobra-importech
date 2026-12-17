@@ -39,6 +39,7 @@ async function processLogo(file: File): Promise<string> {
 
 const now = Date.now();
 const SAMPLE_SALE = {
+  mailStatus: "", mailTo: "", mailAt: null, mailTries: 0, mailError: "",
   id: "S-0000", branch: "", no: "", t: now, client: "x", by: "x", method: "Mixto", mode: "contado", prepaid: 0, pending: 0, notes: "", discReason: "Cliente frecuente", source: "", extKey: "",
   payments: [{ method: "Transferencia", amount: 4_000_000 }, { method: "Efectivo", amount: 655_000 }], cash: null, holdPays: null, disc: 2, total: 4_655_000, tradeins: [], surcharge: 0,
   lines: [
@@ -46,7 +47,7 @@ const SAMPLE_SALE = {
     { item: "", name: "Cargador USB-C 20 W", color: "", cond: "Nuevo", serial: "", qty: 1, price: 200_000, cost: 0, warr: 3, ret: 0 },
   ],
 };
-const SAMPLE_CLIENT = { id: "x", name: "María Fernanda Gómez", doc: "1.020.345.678", phone: "3001234567", address: "Calle 10 # 5-20, Medellín", email: "maria@correo.com", notes: "" };
+const SAMPLE_CLIENT = { id: "x", name: "María Fernanda Gómez", doc: "1.020.345.678", phone: "3001234567", address: "Calle 10 # 5-20, Medellín", email: "maria@correo.com", notes: "", noMail: false };
 
 export function ConfigClient({ initialTab, cfg, logo, numbering, warranty, methods, banks, sources, salesCount, mailReady, checklist, team, catalog }: {
   catalog: { defs: CatDef[]; used: Record<string, number>; main: string; branchInfo: Record<string, { address?: string; city?: string; phone?: string; whatsapp?: string; prefix?: string }>; invNext: Record<string, number>; branches: string[]; branchUsed: Record<string, number> };
