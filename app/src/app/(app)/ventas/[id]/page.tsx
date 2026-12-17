@@ -50,6 +50,11 @@ export default async function SalePage({ params, searchParams }: PageProps<"/ven
           <PrintButton />
         </div>
       </div>
+      {s.mailStatus && (
+        <p className={`chip ${s.mailStatus === "sent" ? "ok" : s.mailStatus === "failed" ? "bad" : "warn"} no-print mb-2 !rounded-md !whitespace-normal`}>
+          {s.mailStatus === "sent" ? `📧 Enviado a ${s.mailTo}${s.mailAt ? " · " + fdt(s.mailAt) : ""}` : s.mailStatus === "failed" ? `⚠️ No se pudo enviar por correo${s.mailTo ? " a " + s.mailTo : ""} (${s.mailTries} intento(s)): ${s.mailError}. Usa «Enviar por correo» para reintentar.` : `📧 No se envió por correo: ${s.mailError}`}
+        </p>
+      )}
       <ReceiptPdf id={s.id} no={s.no} auto={sp.nueva === "1"} whatsapp={!!client?.phone} email={client?.email ?? ""} mailReady={mailConfigured()} autoMail={mailConfigured() && cfg.autoSend} />
       <div id="receipt-print"><SaleReceipt s={s} cfg={cfg} client={client ?? null} seller={u?.name ?? "—"} /></div>
       {s.tradeins?.length > 0 && (

@@ -24,6 +24,7 @@ const NAV: (NavItem & { perm?: string })[] = [
   { href: "/caja", label: "Caja", icon: "🧮", perm: "sell" },
   { href: "/retomas", label: "Retomas", icon: "🔄", perm: "tradein" },
   { href: "/apartados", label: "Apartados", icon: "🔒", perm: "credit" },
+  { href: "/correos", label: "Correos enviados", icon: "📧", perm: "sell" },
   { href: "/garantias", label: "Garantías", icon: "🛡️", perm: "sell" },
   { href: "/clientes", label: "Clientes", icon: "👥", perm: "clients" },
   { href: "/taller", label: "Taller", icon: "🔧", perm: "workshop" },
