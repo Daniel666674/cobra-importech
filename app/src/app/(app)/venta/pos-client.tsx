@@ -42,6 +42,32 @@ type Props = {
   sede0?: string;
 };
 
+/** Caja fija del carrito para regalar un accesorio del inventario: se busca, se toca y entra al carrito como obsequio ($0, descuenta stock). */
+function GiftBox({ options, onPick }: { options: PosItem[]; onPick: (id: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const words = q.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  const list = options.filter((i) => words.every((w) => `${i.name} ${i.spec} ${i.color}`.toLowerCase().includes(w))).slice(0, 8);
+  return (
+    <div className="mt-3 rounded-lg border border-dashed border-green-t/50 bg-green-bg/40 p-3">
+      <button type="button" className="flex w-full items-center justify-between text-left" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <b className="text-[13px]">🎁 Obsequio (regalar un accesorio)</b><span className="note">{open ? "Cerrar" : "Agregar"}</span>
+      </button>
+      {open && (
+        <div className="mt-2 space-y-2">
+          <p className="note">Elige el accesorio que se regala: sale en $0 en la factura y se descuenta del inventario.</p>
+          <input autoFocus placeholder="Buscar accesorio (cargador, vidrio, funda…)" aria-label="Buscar accesorio para regalar" value={q} onChange={(e) => setQ(e.target.value)} />
+          {list.length === 0 ? <p className="note">No hay accesorios disponibles con ese nombre.</p> : (
+            <ul className="max-h-56 space-y-1 overflow-y-auto">{list.map((i) => (
+              <li key={i.id}><button type="button" className="btn sm w-full justify-between" onClick={() => { onPick(i.id); setQ(""); setOpen(false); }}><span className="truncate">{i.name}{i.spec ? ` · ${i.spec}` : ""}{i.color ? ` · ${i.color}` : ""}</span><span className="note">{i.qty} uds.</span></button></li>
+            ))}</ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function PosClient({ items, clients, cfg, can, start, warr, allies, quoteCfg, cats, userId, sedes = [], sede0 = "" }: Props) {
   const router = useRouter();
   const [sede, setSede] = useState(sede0);
@@ -310,6 +336,9 @@ export function PosClient({ items, clients, cfg, can, start, warr, allies, quote
                 <b className="tabular-nums w-24 text-right">{fmt((+c.price || 0) * c.qty)}</b>
                 <button type="button" className="btn sm" aria-label={`Quitar ${c.name}`} onClick={() => setCustoms(customs.filter((_, x) => x !== k))}>✕</button>
               </li>))}</ul>
+          )}
+          {!finishing && !hold && (
+            <GiftBox options={items.filter((i) => i.cat === "Accesorios" && i.qty > 0 && !i.hold && (!sede || !i.branch || i.branch === sede) && !lines.some((l) => l.id === i.id))} onPick={(id) => setLines((ls) => [...ls, { id, qty: 1, gift: true }])} />
           )}
           {!finishing && !hold && (cf ? (
             <div className="mt-3 space-y-2 rounded-lg border border-dashed border-line p-3">
