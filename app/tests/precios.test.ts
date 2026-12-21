@@ -85,3 +85,15 @@ describe("guardar precios de verdad", () => {
     expect(s.total).toBe(25_000);
   });
 });
+
+describe("editar el Origen del producto", () => {
+  it("se guarda de verdad y queda en el historial (antes se descartaba en silencio)", async () => {
+    const db = await freshDb();
+    const it = await createItem(db, owner, { ...base, name: "Cargador", src: "Importación" });
+    expect(it.src).toBe("Importación");
+    const edited = await updateItem(db, owner, it.id, { src: "Javier Alejo" });
+    expect(edited.src).toBe("Javier Alejo");
+    const [row] = await db.select().from(items).where(eq(items.id, it.id));
+    expect(row.src).toBe("Javier Alejo");
+  });
+});

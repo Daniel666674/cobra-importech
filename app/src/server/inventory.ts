@@ -190,7 +190,7 @@ export async function createItem(db: Db, a: Actor, raw: unknown, opts: { officia
   return db.transaction((tx) => insertItem(tx, a, p));
 }
 
-export const itemPatch = itemInput.pick({ sim: true, serial2: true, name: true, spec: true, color: true, cond: true, qty: true, cost: true, price: true, warr: true, batt: true, notes: true, min: true }).partial();
+export const itemPatch = itemInput.pick({ sim: true, serial2: true, name: true, spec: true, color: true, cond: true, qty: true, cost: true, price: true, warr: true, batt: true, notes: true, min: true, src: true }).partial();
 
 export async function updateItem(db: Db, a: Actor, id: string, raw: unknown) {
   need(a, "inv_edit");
@@ -205,7 +205,7 @@ export async function updateItem(db: Db, a: Actor, id: string, raw: unknown) {
     if (patch.cost != null && patch.cost !== it.cost) ch.push(`Costo ${fmt(it.cost)} → ${fmt(patch.cost)}`);
     if (patch.qty != null && isQty(it) && patch.qty !== it.qty) ch.push(`Cantidad ${it.qty} → ${patch.qty}`);
     if (patch.cond != null && patch.cond !== it.cond) ch.push(`Condición ${it.cond} → ${patch.cond}`);
-    ch.push(...diffText(it as never, patch as never, { name: "Nombre", spec: "Detalle", color: "Color", serial2: "IMEI 2", batt: "Batería", warr: "Garantía (meses)", notes: "Notas", min: "Stock mínimo", sim: "Línea" }));
+    ch.push(...diffText(it as never, patch as never, { name: "Nombre", spec: "Detalle", color: "Color", serial2: "IMEI 2", batt: "Batería", warr: "Garantía (meses)", notes: "Notas", min: "Stock mínimo", sim: "Línea", src: "Origen" }));
     if (patch.serial2 != null) patch.serial2 = await checkImei2(tx, patch.serial2, it.serial, it.id);
     if (patch.warr != null && patch.warr < 1 && !noWarrantyOk(it)) throw new AppError("La garantía debe ser de al menos 1 mes (solo los accesorios pueden ir sin garantía)", "invalid");
     const next = { ...patch };
