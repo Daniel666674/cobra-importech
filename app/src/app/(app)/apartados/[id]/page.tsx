@@ -29,6 +29,7 @@ export default async function HoldReceipt({ params }: PageProps<"/apartados/[id]
           <p><b>Cliente:</b> {c?.name ?? "—"} {c?.doc ? `· ${c.doc}` : ""} {c?.phone ? `· ${c.phone}` : ""}</p>
           <p><b>Equipo:</b> {uname(it)} {it.color ? `· ${it.color}` : ""} · {it.serial}</p>
           <p><b>Precio:</b> {fmt(it.price)} · <b>Vence:</b> {fdt(h.expires)}</p>
+          {!!h.gifts?.length && <p><b>Obsequio entregado:</b> {h.gifts.map((g) => g.name + (g.qty > 1 ? ` ×${g.qty}` : "")).join(", ")}</p>}
         </div>
         <table className="mt-4 w-full text-[12.5px]"><thead><tr className="border-b-2 border-gray-300 text-left text-[10.5px] uppercase tracking-wider text-gray-500"><th className="py-2">Recibo</th><th>Fecha</th><th>Método</th><th>Recibió</th><th className="text-right">Valor</th></tr></thead>
           <tbody>{h.pays.map((p) => <tr key={p.no} className="border-b border-gray-100"><td className="py-2">{p.no}</td><td>{fdt(p.t)}</td><td>{p.method}</td><td>{(us.get(p.by) ?? "—").split(" ")[0]}</td><td className="text-right tabular-nums">{fmt(p.amount)}</td></tr>)}</tbody></table>
