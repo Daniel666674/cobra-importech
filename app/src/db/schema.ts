@@ -79,6 +79,8 @@ export type HoldPay = {
   by: string;
   no: string;
 };
+/** Obsequio entregado junto con el apartado (solo accesorios): ya se descontó del inventario al crear el apartado. */
+export type HoldGift = { item: string; name: string; color: string; cond: string; qty: number; value: number; cost: number };
 export type Hold = {
   client: string;
   reminded?: boolean;
@@ -89,6 +91,7 @@ export type Hold = {
   by: string;
   no: string;
   pays: HoldPay[];
+  gifts?: HoldGift[];
 };
 
 export const settings = pgTable("settings", {
