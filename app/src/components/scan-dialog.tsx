@@ -129,7 +129,13 @@ async function decodeCodes(canvas: HTMLCanvasElement, thorough: boolean): Promis
 
 const LABELS: Record<string, string> = { imei: "IMEI", imei2: "IMEI 2", serial: "Serie", name: "Modelo", spec: "Capacidad", color: "Color", batt: "Batería", part: "N.º de parte", modelno: "N.º de modelo" };
 
-export function ScanDialog({ onClose, onUse, defaultTab = "box" }: { onClose: () => void; onUse: (r: ScanRead) => void; defaultTab?: "box" | "screen" }) {
+export function ScanDialog({ onClose, onUse, defaultTab = "box", multi = false }: {
+  onClose: () => void;
+  /** En modo `multi` se llama por cada lectura confirmada y el diálogo sigue abierto para la siguiente; si no, se cierra solo. */
+  onUse: (r: ScanRead) => void;
+  defaultTab?: "box" | "screen";
+  multi?: boolean;
+}) {
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
   const [tab, setTab] = useState<"box" | "screen">(defaultTab);
@@ -143,6 +149,7 @@ export function ScanDialog({ onClose, onUse, defaultTab = "box" }: { onClose: ()
   const [mirror, setMirror] = useState(false);
   const readRef = useRef<ScanRead>({});
   const busyRef = useRef(false);
+  const [count, setCount] = useState(0);
 
   const absorb = useCallback((patch: ScanRead) => { readRef.current = mergeRead({ ...readRef.current }, patch); setRead({ ...readRef.current }); }, []);
   const absorbCodes = useCallback((codes: string[]) => {
@@ -235,9 +242,16 @@ export function ScanDialog({ onClose, onUse, defaultTab = "box" }: { onClose: ()
             )}
           </div>
         </div>
-        <div className="flex justify-end gap-2 border-t border-line p-3">
-          <button className="btn" onClick={onClose}>Cancelar</button>
-          <button className="btn primary" disabled={!entries.length} onClick={() => { onUse(read); onClose(); }}>Usar estos datos</button>
+        <div className="flex items-center justify-between gap-2 border-t border-line p-3">
+          {multi ? <span className="note">{count > 0 ? `${count} leído${count !== 1 ? "s" : ""}` : ""}</span> : <span />}
+          <div className="flex gap-2">
+            <button className="btn" onClick={onClose}>{multi ? "Terminar" : "Cancelar"}</button>
+            <button className="btn primary" disabled={!entries.length} onClick={() => {
+              onUse(read);
+              if (multi) { readRef.current = {}; setRead({}); setCount((n) => n + 1); setStatus("Listo. Apunta al siguiente IMEI."); }
+              else onClose();
+            }}>{multi ? "Agregar y seguir" : "Usar estos datos"}</button>
+          </div>
         </div>
       </div>
     </div>
