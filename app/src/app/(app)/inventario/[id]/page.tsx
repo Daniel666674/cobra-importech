@@ -132,7 +132,7 @@ export default async function ItemPage({ params }: PageProps<"/inventario/[id]">
           </div>
         </div>
         <ItemActions
-          item={{ sim: it.sim, id: it.id, cat: it.cat, name: it.name, spec: it.spec, color: it.color, cond: it.cond, qty: it.qty, cost: it.cost, price: it.price, warr: it.warr, batt: it.batt, notes: it.notes, min: it.min, serial2: it.serial2, serial: it.serial, status: it.status, pendingDel: it.approval?.kind === "baja", repairs: it.repairs, track: it.track, hasHold: !!it.hold }}
+          item={{ sim: it.sim, id: it.id, cat: it.cat, name: it.name, spec: it.spec, color: it.color, cond: it.cond, qty: it.qty, cost: it.cost, price: it.price, warr: it.warr, batt: it.batt, notes: it.notes, min: it.min, serial2: it.serial2, serial: it.serial, src: it.src, status: it.status, pendingDel: it.approval?.kind === "baja", repairs: it.repairs, track: it.track, hasHold: !!it.hold }}
           sellable={isAvail(it)}
           can={{ sell: hasPerm(me, "sell"), credit: hasPerm(me, "credit"), edit: hasPerm(me, "inv_edit"), del: hasPerm(me, "inv_delete"), workshop: hasPerm(me, "workshop"), cost: canCost, approve: me.perms.includes("approve") }}
           warr={cfg.warr}
