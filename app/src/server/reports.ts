@@ -4,7 +4,7 @@ import type { Db } from "@/db";
 import { inBranch } from "@/lib/sedes";
 import { claims, clients, items, orders, sales, settings, users } from "@/db/schema";
 import { DAY, daysAgo } from "@/lib/format";
-import { holdBal, holdLeft } from "@/lib/hold";
+import { holdBal, holdGroup, holdLeft } from "@/lib/hold";
 import { daysIn, inStock, isQty, stockQty, uname } from "@/lib/items";
 import { lineNet, saleCost, saleNet, saleVoid } from "@/lib/sales";
 
@@ -33,7 +33,8 @@ export async function dashboard(db: Db, now = Date.now(), branch = "") {
   if (aged.length) alerts.push({ key: "aged", level: "warn", title: `${aged.length} equipos con más de ${st.agedDays} días en vitrina`, detail: "Capital inmovilizado: considera bajar el precio.", href: "/inventario?status=stock" });
   const low = its.filter((it) => isQty(it) && it.min && it.qty <= it.min);
   if (low.length) alerts.push({ key: "reorder", level: "warn", title: `${low.length} productos con stock bajo`, detail: low.slice(0, 3).map((i) => i.name).join(" · "), href: "/inventario" });
-  const holds = its.filter((it) => it.hold);
+  // Un apartado de varios equipos guarda el mismo hold en cada uno: se cuenta una sola vez (el primero del grupo).
+  const holds = its.filter((it) => it.hold && holdGroup(it.hold, it.id)[0] === it.id);
   const soon = holds.filter((it) => holdLeft(it.hold!, now) <= 2);
   if (soon.length) alerts.push({ key: "apartado", level: "bad", title: `${soon.length} apartado(s) vencen en 2 días o menos`, detail: soon.map((i) => uname(i)).slice(0, 2).join(" · "), href: "/apartados" });
   const review = its.filter((it) => it.status === "En revisión");

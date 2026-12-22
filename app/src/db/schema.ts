@@ -92,6 +92,10 @@ export type Hold = {
   no: string;
   pays: HoldPay[];
   gifts?: HoldGift[];
+  /** Ids de todos los equipos de este mismo apartado (incluido este). Si falta, es un apartado viejo de un solo equipo. */
+  items?: string[];
+  /** Precio combinado de todos los equipos del apartado, fijado al crearlo. Si falta, es un apartado viejo de un solo equipo (se usa el precio del equipo). */
+  total?: number;
 };
 
 export const settings = pgTable("settings", {

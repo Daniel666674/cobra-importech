@@ -8,7 +8,7 @@ import { CATALOG, CATS, COLOR_OPTIONS, SPEC_OPTIONS, feeFor, isMobile, type Cat 
 import { ComboSelect } from "@/components/combo-select";
 import { DateField } from "@/components/date-field";
 import { fmt } from "@/lib/format";
-import { holdMin } from "@/lib/hold";
+import { holdGroup, holdMin } from "@/lib/hold";
 import { isQty } from "@/lib/items";
 import { posTotals } from "@/lib/sales";
 import type { Hold } from "@/db/schema";
@@ -74,7 +74,8 @@ export function PosClient({ items, clients, cfg, can, start, warr, allies, quote
   const byId = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
   const finishing = start.hold ? byId.get(start.hold) ?? null : null;
   const [lines, setLines] = useState<Line[]>(() => {
-    const id = start.hold || start.item;
+    if (finishing?.hold) return holdGroup(finishing.hold, finishing.id).filter((id) => byId.has(id)).map((id) => ({ id, qty: 1 }));
+    const id = start.item;
     return id && byId.has(id) ? [{ id, qty: 1 }] : [];
   });
   const [q, setQ] = useState("");
@@ -143,8 +144,9 @@ export function PosClient({ items, clients, cfg, can, start, warr, allies, quote
   else if (T.pct > 0 && !reason.trim()) why = "Indica el motivo del descuento";
   else if (T.pct > cfg.maxDisc && !can.discount) why = `El descuento supera el límite del ${cfg.maxDisc}%: pide autorización`;
   else if (hold) {
-    if (holdMain.length !== 1 || holdMain.some((x) => isQty(x.it)) || customs.length) why = "El apartado es para un solo equipo del inventario (puedes agregar obsequios aparte)";
-    else if (holdMain[0].noPrice) why = "Para apartar, primero ponle precio al equipo en su ficha";
+    if (holdMain.length < 1 || holdMain.some((x) => isQty(x.it)) || customs.length) why = "Agrega al menos un equipo del inventario (los obsequios son aparte)";
+    else if (holdMain.length > 8) why = "Un apartado admite hasta 8 equipos";
+    else if (holdMain.some((x) => x.noPrice)) why = "Para apartar, primero ponle precio a todos los equipos en su ficha";
     else if (!client && !newC) why = "Elige o crea el cliente para apartar";
     else if (!(+abono > 0)) why = "Escribe el valor del abono";
     else if (+abono < min) why = `El abono mínimo es ${fmt(min)} (${cfg.apartadoMinPct}%)`;
@@ -156,7 +158,7 @@ export function PosClient({ items, clients, cfg, can, start, warr, allies, quote
   }
 
   const filtered = items.filter((i) => {
-    if (finishing && i.id === finishing.id) return false;
+    if (finishing && lines.some((l) => l.id === i.id)) return false;
     const words = q.toLowerCase().trim().split(/\s+/).filter(Boolean);
     // Al buscar, se busca en todas las categorías (si no, un filtro olvidado esconde el producto); cada palabra debe aparecer.
     // Sin búsqueda: solo lo de la sede donde se vende. Buscando: se ve todo, y lo de otra sede lleva su etiqueta.
@@ -223,7 +225,7 @@ export function PosClient({ items, clients, cfg, can, start, warr, allies, quote
     const newClient = newC ? nc : null;
     startT(async () => {
       if (hold) {
-        const r = await createHoldAction({ item: holdMain[0].it.id, client: client_, newClient, abono, method: abonoMethod, gifts: cart.filter((x) => x.gift).map((x) => ({ item: x.it.id, qty: x.l.qty })), ...(holdUntil ? { until: holdUntil } : {}) });
+        const r = await createHoldAction({ items: holdMain.map((x) => x.it.id), client: client_, newClient, abono, method: abonoMethod, gifts: cart.filter((x) => x.gift).map((x) => ({ item: x.it.id, qty: x.l.qty })), ...(holdUntil ? { until: holdUntil } : {}) });
         if (!r.ok) return setErr(r.error);
         clearDraft();
         router.push("/apartados");
@@ -326,7 +328,7 @@ export function PosClient({ items, clients, cfg, can, start, warr, allies, quote
                   {isQty(it) && <input type="number" aria-label="Cantidad" className="!w-16" min={1} max={it.qty} value={l.qty} onChange={(e) => setQty(l.id, +e.target.value)} />}
                   <b className="tabular-nums w-24 text-right">{gift ? <span className="chip ok">Obsequio</span> : fmt(it.price * l.qty)}</b>
                   {!finishing && it.cat === "Accesorios" && <button type="button" className={`btn sm ${gift ? "primary" : ""}`} aria-pressed={gift} title={gift ? "Quitar el obsequio: vuelve a su precio" : "Regalar este producto: descuenta del inventario y sale en $0"} aria-label={`${gift ? "Quitar obsequio de" : "Regalar"} ${it.name}`} onClick={() => toggleGift(l.id)}>{gift ? "🎁 Quitar regalo" : "🎁 Regalar"}</button>}
-                  {!(finishing && finishing.id === l.id) && <button type="button" className="btn sm" aria-label={`Quitar ${it.name}`} onClick={() => setLines((ls) => ls.filter((x) => x.id !== l.id))}>✕</button>}
+                  {!finishing && <button type="button" className="btn sm" aria-label={`Quitar ${it.name}`} onClick={() => setLines((ls) => ls.filter((x) => x.id !== l.id))}>✕</button>}
                 </li>
               ))}
             </ul>
@@ -487,7 +489,7 @@ export function PosClient({ items, clients, cfg, can, start, warr, allies, quote
           {T.prepaid > 0 && <div className="flex justify-between"><span className="text-t2">Abonos del apartado</span><span className="text-green-t">−{fmt(T.prepaid)}</span></div>}
           {tradeTotal > 0 && <div className="flex justify-between"><span className="text-t2">Retoma ({trades.length})</span><span className="text-green-t">−{fmt(tradeTotal)}</span></div>}
           {feeShown > 0 && <div className="flex justify-between"><span className="text-t2">Recargo por forma de pago</span><span className="text-amber-t">+{fmt(feeShown)}</span></div>}
-          <div className="flex justify-between text-lg font-bold"><span>{hold ? "Total del equipo" : "Total a pagar"}</span><span className="tabular-nums">{fmt(hold ? T.total : Math.max(0, due) + feeShown)}</span></div>
+          <div className="flex justify-between text-lg font-bold"><span>{hold ? (holdMain.length > 1 ? "Total de los equipos" : "Total del equipo") : "Total a pagar"}</span><span className="tabular-nums">{fmt(hold ? T.total : Math.max(0, due) + feeShown)}</span></div>
         </div>
         <button type="button" className="btn primary w-full !py-3" disabled={!!why || busy} onClick={confirm}>
           {hold ? `🔒 Crear apartado · abono ${fmt(+abono || 0)}` : due > 0 ? `Cobrar ${fmt(due + feeShown)}` : "Emitir comprobante"}
