@@ -18,7 +18,7 @@ describe("apartado con obsequio", () => {
     const p = await phone(), a = await acc();
     const beforeQty = a.qty;
     const abono = Math.round(p.price * 0.3);
-    const h = await createHold(db, owner, { item: p.id, client: "c1", abono, method: "Efectivo", gifts: [{ item: a.id, qty: 1 }] });
+    const h = await createHold(db, owner, { items: [p.id], client: "c1", abono, method: "Efectivo", gifts: [{ item: a.id, qty: 1 }] });
     expect(h.hold.gifts).toMatchObject([{ item: a.id, qty: 1, value: a.price }]);
     const [accRow] = await db.select().from(items).where(eq(items.id, a.id));
     expect(accRow.qty).toBe(beforeQty - 1);
@@ -35,15 +35,15 @@ describe("apartado con obsequio", () => {
 
   it("rechaza un obsequio que no es accesorio o sin stock suficiente", async () => {
     const p = await phone();
-    await expect(createHold(db, owner, { item: p.id, client: "c1", abono: Math.round(p.price * 0.3), method: "Efectivo", gifts: [{ item: p.id, qty: 1 }] })).rejects.toThrow(/Solo los accesorios/);
+    await expect(createHold(db, owner, { items: [p.id], client: "c1", abono: Math.round(p.price * 0.3), method: "Efectivo", gifts: [{ item: p.id, qty: 1 }] })).rejects.toThrow(/Solo los accesorios/);
     const a = await acc();
-    await expect(createHold(db, owner, { item: p.id, client: "c1", abono: Math.round(p.price * 0.3), method: "Efectivo", gifts: [{ item: a.id, qty: a.qty + 100 }] })).rejects.toThrow(/Solo hay/);
+    await expect(createHold(db, owner, { items: [p.id], client: "c1", abono: Math.round(p.price * 0.3), method: "Efectivo", gifts: [{ item: a.id, qty: a.qty + 100 }] })).rejects.toThrow(/Solo hay/);
   });
 
   it("al liberar un apartado con obsequio, el obsequio no se devuelve al inventario", async () => {
     const p = await phone(), a = await acc();
     const accBefore = a.qty;
-    const h = await createHold(db, owner, { item: p.id, client: "c1", abono: Math.round(p.price * 0.3), method: "Efectivo", gifts: [{ item: a.id, qty: 1 }] });
+    const h = await createHold(db, owner, { items: [p.id], client: "c1", abono: Math.round(p.price * 0.3), method: "Efectivo", gifts: [{ item: a.id, qty: 1 }] });
     expect(h.hold.gifts?.length).toBe(1);
     const r = await releaseHold(db, owner, p.id, true);
     void r;

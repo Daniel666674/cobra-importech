@@ -70,6 +70,7 @@ export default async function ItemPage({ params }: PageProps<"/inventario/[id]">
             <div className="card p-4">
               <h2 className="font-semibold mb-1">🔒 Apartado {hold.no}</h2>
               <p className="text-t2">Abonado {fmt(hold.abono)} · saldo {fmt(holdBal(it.price, hold))} · {holdLeft(hold) >= 0 ? `vence en ${holdLeft(hold)} día(s)` : "vencido"}</p>
+              {(hold.items?.length ?? 1) > 1 && <p className="note">Este apartado incluye {hold.items!.length} equipos; el abono y el saldo son del apartado completo.</p>}
               <Link href="/apartados" className="btn sm mt-3">Ver apartados</Link>
             </div>
           )}

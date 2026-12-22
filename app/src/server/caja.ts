@@ -6,6 +6,7 @@ import { NON_CASH_METHODS } from "@/lib/cartera";
 import { METHODS, feeFor, surchargeOf } from "@/lib/catalog";
 import { DAY, fmt } from "@/lib/format";
 import { saleVoid } from "@/lib/sales";
+import { holdGroup } from "@/lib/hold";
 import { allyBankPayments, holderInput } from "./sales";
 import { AppError, copField, esc, logFeed, need, type Actor } from "./core";
 import { settings } from "@/db/schema";
@@ -64,7 +65,8 @@ export async function cajaDay(db: Db, ymd: string, branch = "") {
     }
     for (const h of s.holdPays ?? []) if (inR(h.t)) ins.push({ when: h.t, method: h.method, amount: h.amount, ref: h.no, what: "Abono de apartado", href: `/ventas/${s.id}` });
   }
-  for (const it of its0.filter((i) => mine(i.branch))) for (const h of it.hold?.pays ?? []) if (inR(h.t)) ins.push({ when: h.t, method: h.method, amount: h.amount, ref: h.no, what: "Abono de apartado", href: `/apartados/${it.id}` });
+  // Un apartado de varios equipos guarda el mismo hold (y los mismos abonos) en cada uno: se cuentan una sola vez, por el primer equipo del grupo.
+  for (const it of its0.filter((i) => mine(i.branch) && i.hold && holdGroup(i.hold, i.id)[0] === i.id)) for (const h of it.hold?.pays ?? []) if (inR(h.t)) ins.push({ when: h.t, method: h.method, amount: h.amount, ref: h.no, what: "Abono de apartado", href: `/apartados/${it.id}` });
   const extra = moves.filter((m) => !m.voided);
   for (const m of extra.filter((x) => x.kind === "ingreso")) ins.push({ when: m.t, method: m.method, amount: m.amount, ref: `#${m.id}`, what: m.concept || "Ingreso", href: "" });
   const outs = [

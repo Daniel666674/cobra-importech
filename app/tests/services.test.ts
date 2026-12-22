@@ -106,8 +106,8 @@ describe("apartados", () => {
   it("crea el apartado con abono mínimo", async () => {
     const [it] = await db.select().from(items).where(eq(items.id, "I-0003"));
     id = it.id;
-    await rejects(createHold(db, emp, { item: id, client: "c1", abono: 1000, method: "Efectivo" }), /abono mínimo/);
-    const h = await createHold(db, emp, { item: id, client: "c1", abono: Math.round(it.price * 0.3), method: "Efectivo" });
+    await rejects(createHold(db, emp, { items: [id], client: "c1", abono: 1000, method: "Efectivo" }), /abono mínimo/);
+    const h = await createHold(db, emp, { items: [id], client: "c1", abono: Math.round(it.price * 0.3), method: "Efectivo" });
     expect(h.hold.pays.length).toBe(1);
     expect((await db.select().from(items).where(eq(items.id, id)))[0].status).toBe("Apartado");
   });

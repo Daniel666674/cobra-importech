@@ -4,7 +4,7 @@ import type { Db } from "@/db";
 import { allies, allyMoves, claims, clients, counters, holdHistory, items, sales, settings, type Hold, type HoldGift, type Holder, type Payment, type SaleLine } from "@/db/schema";
 import { CONDS, METHODS, noWarrantyOk, feeFor, surchargeOf } from "@/lib/catalog";
 import { DAY, fmt } from "@/lib/format";
-import { holdBal, holdMin } from "@/lib/hold";
+import { holdBal, holdGroup, holdMin } from "@/lib/hold";
 import { isAvail, isQty, uname } from "@/lib/items";
 import { invoiceSeq } from "@/lib/sedes";
 import { lineNet, posTotals, saleNet } from "@/lib/sales";
@@ -113,14 +113,23 @@ export async function createSale(db: Db, a: Actor, raw: unknown) {
     const saleBranch = sellBranch || lines[0]?.it.branch || cfg.branch || "";
     // El stock de accesorios es de cada sede: no se descuenta el de la otra tienda (hay que trasladarlo primero).
     for (const { it } of lines) if (isQty(it) && saleBranch && it.branch && it.branch !== saleBranch) throw new AppError(`«${it.name}» está en ${it.branch}, no en ${saleBranch}: pide que te lo trasladen o véndelo desde allá`, "conflict");
+    let hold: Hold | null = null;
+    let holdGroupIds: string[] = [];
+    if (input.holdItem) {
+      const hi = byId.get(input.holdItem);
+      if (!hi?.hold) throw new AppError("El apartado ya no existe", "conflict");
+      hold = hi.hold;
+      holdGroupIds = holdGroup(hold, input.holdItem);
+      for (const gid of holdGroupIds) if (!ids.includes(gid)) throw new AppError("Faltan equipos del mismo apartado en esta venta: hay que cerrarlos todos juntos", "invalid");
+    }
     const gifts: { it: typeof rows[number]; value: number; qty: number }[] = [];
     const priced: { id: string; price: number }[] = [];
     const repriced: { id: string; from: number; to: number }[] = [];
     for (const { it, qty, price, gift } of lines) {
-      if (!isAvail(it) && it.id !== input.holdItem) throw new AppError(`«${uname(it)}» ya no está disponible`, "conflict");
+      if (!isAvail(it) && !holdGroupIds.includes(it.id)) throw new AppError(`«${uname(it)}» ya no está disponible`, "conflict");
       if (gift) {
         // Obsequio: descuenta del inventario pero figura en $0 (queda anotado lo que valía y quién lo regaló).
-        if (it.id === input.holdItem) throw new AppError("Un apartado no se puede entregar como obsequio", "invalid");
+        if (holdGroupIds.includes(it.id)) throw new AppError("Un apartado no se puede entregar como obsequio", "invalid");
         if (it.cat !== "Accesorios") throw new AppError(`Solo los accesorios se pueden regalar: «${uname(it)}» es de ${it.cat}`, "invalid");
         if (isQty(it) ? qty > it.qty : qty !== 1) throw new AppError(isQty(it) ? `Solo hay ${it.qty} de «${it.name}»` : `«${uname(it)}» es un equipo único`, "conflict");
         gifts.push({ it, value: it.price, qty });
@@ -138,12 +147,6 @@ export async function createSale(db: Db, a: Actor, raw: unknown) {
       }
       if (!(it.price > 0) && price === undefined) throw new AppError(`«${uname(it)}» no tiene precio de venta: escríbelo en la venta`, "invalid");
       if (isQty(it) ? qty > it.qty : qty !== 1) throw new AppError(isQty(it) ? `Solo hay ${it.qty} de «${it.name}»` : `«${uname(it)}» es un equipo único`, "conflict");
-    }
-    let hold: Hold | null = null;
-    if (input.holdItem) {
-      const hi = byId.get(input.holdItem);
-      if (!hi?.hold) throw new AppError("El apartado ya no existe", "conflict");
-      hold = hi.hold;
     }
     const T = posTotals([...lines.map(({ it, qty }) => ({ price: it.price, cost: it.cost, qty })), ...input.custom.map((c) => ({ price: c.price, cost: c.cost, qty: c.qty }))], input.discount, hold ? hold.abono : 0);
     if (T.pct > 0 && !input.discReason) throw new AppError("Indica el motivo del descuento", "invalid");
@@ -243,8 +246,8 @@ export async function createSale(db: Db, a: Actor, raw: unknown) {
     await tx.insert(sales).values(row);
 
     if (input.holdItem) {
-      const hi = byId.get(input.holdItem)!;
-      await tx.insert(holdHistory).values({ t: Date.now(), item: uname(hi), client: client?.name ?? "—", abono: hold!.abono, outcome: "Convertido en venta " + no });
+      const names = holdGroupIds.length > 1 ? holdGroupIds.map((id) => uname(byId.get(id)!)).join(", ") : uname(byId.get(input.holdItem)!);
+      await tx.insert(holdHistory).values({ t: Date.now(), item: names, client: client?.name ?? "—", abono: hold!.abono, outcome: "Convertido en venta " + no });
     }
     for (const { it, qty } of lines) {
       if (isQty(it)) {
@@ -282,7 +285,8 @@ export async function createSale(db: Db, a: Actor, raw: unknown) {
 }
 
 export const holdInput = z.object({
-  item: z.string(),
+  /** Equipos a apartar juntos, en un solo apartado con un abono y un saldo combinados. */
+  items: z.array(z.string()).min(1).max(8),
   client: z.string().nullable().default(null),
   newClient: clientNew.nullable().default(null),
   abono: copField("el valor del abono", 1),
@@ -291,7 +295,7 @@ export const holdInput = z.object({
   /** Fecha de vencimiento escogida en el calendario (ms). Tiene prioridad sobre `days`. */
   until: z.coerce.number().int().optional(),
   discReason: z.string().default(""),
-  /** Obsequios (solo accesorios) que se entregan ya mismo junto con el equipo apartado: se descuentan del inventario de una vez. */
+  /** Obsequios (solo accesorios) que se entregan ya mismo junto con los equipos apartados: se descuentan del inventario de una vez. */
   gifts: z.array(z.object({ item: z.string(), qty: z.coerce.number().int().min(1).default(1) })).max(10).default([]),
 });
 
@@ -300,19 +304,27 @@ export async function createHold(db: Db, a: Actor, raw: unknown) {
   const input = holdInput.parse(raw);
   const cfg = await getSettings(db);
   return db.transaction(async (tx) => {
+    const ids = [...new Set(input.items)];
+    if (ids.length !== input.items.length) throw new AppError("El mismo equipo está dos veces en el apartado", "invalid");
     const giftIds = [...new Set(input.gifts.map((g) => g.item))];
     if (giftIds.length !== input.gifts.length) throw new AppError("El mismo obsequio está dos veces", "invalid");
-    const rows = await tx.select().from(items).where(inArray(items.id, [input.item, ...giftIds])).for("update");
+    const rows = await tx.select().from(items).where(inArray(items.id, [...ids, ...giftIds])).for("update");
     const byId = new Map(rows.map((r) => [r.id, r]));
-    const it = byId.get(input.item);
-    if (!it) throw new AppError("Producto no encontrado", "notfound");
-    if (isQty(it)) throw new AppError("El apartado es para un solo equipo (no accesorios por cantidad)", "invalid");
-    if (it.status !== "En vitrina" || it.approval?.kind === "alta") throw new AppError("Este equipo no está disponible para apartar", "conflict");
+    const group = ids.map((id) => byId.get(id));
+    if (group.some((it) => !it)) throw new AppError("Producto no encontrado", "notfound");
+    const held = group as (typeof rows)[number][];
+    for (const it of held) {
+      if (isQty(it)) throw new AppError(`«${uname(it)}» es un accesorio por cantidad: el apartado es para equipos únicos`, "invalid");
+      if (it.status !== "En vitrina" || it.approval?.kind === "alta") throw new AppError(`«${uname(it)}» no está disponible para apartar`, "conflict");
+    }
+    const branch = held[0].branch;
+    for (const it of held) if ((it.branch || "") !== (branch || "")) throw new AppError(`«${uname(it)}» está en otra sede: todo el apartado debe quedar en una sola sede`, "invalid");
     const client = await ensureClient(tx, input.client, input.newClient);
     if (!client) throw new AppError("Elige o crea el cliente para apartar", "invalid");
-    const min = holdMin(it.price, cfg.apartadoMinPct);
+    const total = held.reduce((s, it) => s + it.price, 0);
+    const min = holdMin(total, cfg.apartadoMinPct);
     if (input.abono < min) throw new AppError(`El abono mínimo es ${fmt(min)} (${cfg.apartadoMinPct}%)`, "invalid");
-    if (input.abono >= it.price) throw new AppError("El abono cubre el total: registra una venta normal", "invalid");
+    if (input.abono >= total) throw new AppError("El abono cubre el total: registra una venta normal", "invalid");
     const gifts: HoldGift[] = [];
     for (const g of input.gifts) {
       const gi = byId.get(g.item);
@@ -320,7 +332,7 @@ export async function createHold(db: Db, a: Actor, raw: unknown) {
       if (gi.cat !== "Accesorios") throw new AppError(`Solo los accesorios se pueden regalar: «${uname(gi)}» es de ${gi.cat}`, "invalid");
       if (!isQty(gi)) throw new AppError(`«${uname(gi)}» no se vende por unidades`, "invalid");
       if (g.qty > gi.qty) throw new AppError(`Solo hay ${gi.qty} de «${gi.name}»`, "conflict");
-      if (gi.branch && it.branch && gi.branch !== it.branch) throw new AppError(`«${uname(gi)}» está en ${gi.branch}, no en ${it.branch || "—"}`, "conflict");
+      if (gi.branch && branch && gi.branch !== branch) throw new AppError(`«${uname(gi)}» está en ${gi.branch}, no en ${branch || "—"}`, "conflict");
       gifts.push({ item: gi.id, name: uname(gi), color: gi.color, cond: gi.cond, qty: g.qty, value: gi.price, cost: gi.cost });
     }
     const now = Date.now();
@@ -328,17 +340,18 @@ export async function createHold(db: Db, a: Actor, raw: unknown) {
     const days = Math.max(1, Math.ceil((expires - now) / DAY));
     const no = "RA-" + (1000 + (await nextCounter(tx, "hold")));
     const rb = "RB-" + (1000 + (await nextCounter(tx, "receipt")));
-    const hold: Hold = { client: client.id, abono: input.abono, expires, t: now, by: a.id, no, pays: [{ t: now, amount: input.abono, method: input.method, by: a.id, no: rb }], ...(gifts.length ? { gifts } : {}) };
-    await tx.update(items).set({ status: "Apartado", hold }).where(eq(items.id, it.id));
-    await addEvent(tx, it.id, a, "Apartado", `${client.name} · abono ${fmt(input.abono)} · vence el ${new Date(expires).toLocaleDateString("es-CO")} (${days} días)${gifts.length ? ` · con obsequio: ${gifts.map((g) => `${g.name}${g.qty > 1 ? ` ×${g.qty}` : ""}`).join(", ")}` : ""}`, "warn");
+    const hold: Hold = { client: client.id, abono: input.abono, expires, t: now, by: a.id, no, items: ids, total, pays: [{ t: now, amount: input.abono, method: input.method, by: a.id, no: rb }], ...(gifts.length ? { gifts } : {}) };
+    for (const it of held) await tx.update(items).set({ status: "Apartado", hold }).where(eq(items.id, it.id));
+    const names = held.map((it) => uname(it)).join(", ");
+    for (const it of held) await addEvent(tx, it.id, a, "Apartado", `${client.name} · abono ${fmt(input.abono)} · vence el ${new Date(expires).toLocaleDateString("es-CO")} (${days} días)${held.length > 1 ? ` · junto con: ${held.filter((x) => x.id !== it.id).map((x) => uname(x)).join(", ")}` : ""}${gifts.length ? ` · con obsequio: ${gifts.map((g) => `${g.name}${g.qty > 1 ? ` ×${g.qty}` : ""}`).join(", ")}` : ""}`, "warn");
     for (const g of gifts) {
       const gi = byId.get(g.item)!;
       await tx.update(items).set({ qty: gi.qty - g.qty }).where(eq(items.id, gi.id));
       await addEvent(tx, gi.id, a, "Obsequio ×" + g.qty, `Entregado con el apartado ${no} de ${client.name}`, "ok");
       if (gi.min && gi.qty - g.qty <= gi.min) await logFeed(tx, a, "reorder", "📈", `Stock bajo: <b>${esc(gi.name)}</b> quedó con ${gi.qty - g.qty} unidades (mínimo ${gi.min})`);
     }
-    await logFeed(tx, a, "apartado", "🔒", `Apartado de <b>${esc(client.name)}</b>: <b>${esc(uname(it))}</b> con abono de ${fmt(input.abono)}${gifts.length ? ` · obsequio: ${gifts.map((g) => esc(g.name)).join(", ")}` : ""}`);
-    return { itemId: it.id, hold };
+    await logFeed(tx, a, "apartado", "🔒", `Apartado de <b>${esc(client.name)}</b>: <b>${esc(names)}</b> con abono de ${fmt(input.abono)}${gifts.length ? ` · obsequio: ${gifts.map((g) => esc(g.name)).join(", ")}` : ""}`);
+    return { itemId: ids[0], hold };
   });
 }
 
@@ -349,14 +362,15 @@ export async function addAbono(db: Db, a: Actor, itemId: string, rawAmount: unkn
   return db.transaction(async (tx) => {
     const [it] = await tx.select().from(items).where(eq(items.id, itemId)).for("update");
     if (!it?.hold) throw new AppError("Apartado no encontrado", "notfound");
+    const group = holdGroup(it.hold, itemId);
     const bal = holdBal(it.price, it.hold);
     if (amount <= 0 || amount > bal) throw new AppError(`El abono debe ser mayor a 0 y no superar el saldo (${fmt(bal)})`, "invalid");
     const no = "RB-" + (1000 + (await nextCounter(tx, "receipt")));
     const hold: Hold = { ...it.hold, abono: it.hold.abono + amount, reminded: false, pays: [...it.hold.pays, { t: Date.now(), amount, method: m, by: a.id, no }] };
-    await tx.update(items).set({ hold }).where(eq(items.id, itemId));
+    for (const id of group) await tx.update(items).set({ hold }).where(eq(items.id, id));
     await addEvent(tx, itemId, a, "Abono recibido", `${fmt(amount)} · ${m} · saldo ${fmt(holdBal(it.price, hold))}`, "ok");
     const [c] = await tx.select().from(clients).where(eq(clients.id, hold.client));
-    await logFeed(tx, a, "apartado", "💰", `Abono de <b>${fmt(amount)}</b> de ${esc(c?.name ?? "cliente")} · ${esc(uname(it))}`);
+    await logFeed(tx, a, "apartado", "💰", `Abono de <b>${fmt(amount)}</b> de ${esc(c?.name ?? "cliente")} · ${esc(group.length > 1 ? `${group.length} equipos (${hold.no})` : uname(it))}`);
     return { hold, receipt: no };
   });
 }
@@ -376,25 +390,28 @@ export async function extendHold(db: Db, a: Actor, itemId: string, rawUntil: unk
   const v = z.coerce.number().int().min(1).parse(rawUntil);
   const [it] = await db.select().from(items).where(eq(items.id, itemId));
   if (!it?.hold) throw new AppError("Apartado no encontrado", "notfound");
+  const group = holdGroup(it.hold, itemId);
   const expires = v <= 365 ? it.hold.expires + v * DAY : untilEnd(v);
   const hold = { ...it.hold, expires, reminded: false };
   const date = new Date(expires).toLocaleDateString("es-CO");
-  await db.update(items).set({ hold }).where(eq(items.id, itemId));
+  for (const id of group) await db.update(items).set({ hold }).where(eq(items.id, id));
   await addEvent(db, itemId, a, "Fecha del apartado cambiada", `Ahora vence el ${date}`, "warn");
-  await logFeed(db, a, "apartado", "🔒", `Apartado de <b>${esc(uname(it))}</b> ahora vence el ${date}`);
+  await logFeed(db, a, "apartado", "🔒", `Apartado de <b>${esc(group.length > 1 ? `${group.length} equipos (${hold.no})` : uname(it))}</b> ahora vence el ${date}`);
 }
 
 export async function releaseHold(db: Db, a: Actor, itemId: string, refund: boolean) {
   need(a, "credit");
   const [it] = await db.select().from(items).where(eq(items.id, itemId));
   if (!it?.hold) throw new AppError("Apartado no encontrado", "notfound");
+  const group = holdGroup(it.hold, itemId);
+  const names = group.length > 1 ? `${group.length} equipos (${it.hold.no})` : uname(it);
   const outcome = (refund ? "Liberado · abono devuelto al cliente" : "Liberado · abono retenido por la tienda") + (it.hold.gifts?.length ? ` · los obsequios ya entregados no se devuelven (${it.hold.gifts.map((g) => g.name).join(", ")})` : "");
   const [c] = await db.select().from(clients).where(eq(clients.id, it.hold.client));
   await db.transaction(async (tx) => {
-    await tx.insert(holdHistory).values({ t: Date.now(), item: uname(it), client: c?.name ?? "—", abono: it.hold!.abono, outcome });
-    await tx.update(items).set({ status: "En vitrina", hold: null }).where(eq(items.id, itemId));
-    await addEvent(tx, itemId, a, "Apartado liberado", `${outcome} · ${fmt(it.hold!.abono)}`, "warn");
-    await logFeed(tx, a, "apartado", "🔒", `Apartado liberado: <b>${esc(uname(it))}</b> (${esc(outcome)})`);
+    await tx.insert(holdHistory).values({ t: Date.now(), item: names, client: c?.name ?? "—", abono: it.hold!.abono, outcome });
+    for (const id of group) await tx.update(items).set({ status: "En vitrina", hold: null }).where(eq(items.id, id));
+    for (const id of group) await addEvent(tx, id, a, "Apartado liberado", `${outcome} · ${fmt(it.hold!.abono)}`, "warn");
+    await logFeed(tx, a, "apartado", "🔒", `Apartado liberado: <b>${esc(names)}</b> (${esc(outcome)})`);
   });
 }
 

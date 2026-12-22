@@ -43,7 +43,7 @@ describe("pesos escritos a mano", () => {
     const s = saleInput.parse({ lines: [{ item: "I-1", qty: 1, price: "1.500.000" }], custom: [{ name: "iPhone 12", price: "900.000", batt: 80 }], payments: [{ method: "Efectivo", amount: "2.400.000" }], cash: "2.500.000" });
     expect([s.lines[0].price, s.custom[0].price, s.payments[0].amount, s.cash]).toEqual([1_500_000, 900_000, 2_400_000, 2_500_000]);
     expect(saleInput.parse({ lines: [{ item: "I-1", qty: 1 }] }).lines[0].price).toBeUndefined();
-    expect(holdInput.parse({ item: "I-1", abono: "300.000", method: "Efectivo" }).abono).toBe(300_000);
+    expect(holdInput.parse({ items: ["I-1"], abono: "300.000", method: "Efectivo" }).abono).toBe(300_000);
     expect(payInput.parse({ amount: "1.200.000" }).amount).toBe(1_200_000);
   });
 });

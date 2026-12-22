@@ -5,7 +5,7 @@ import { getDb } from "@/db";
 import { claims, clients, feed, items } from "@/db/schema";
 import { Chip, Empty, FeedText, PageHeader } from "@/components/ui";
 import { fdate, fdt, fmt } from "@/lib/format";
-import { holdBal } from "@/lib/hold";
+import { holdBal, holdGroup } from "@/lib/hold";
 import { lineNet, saleNet, saleVoid, warrEnd } from "@/lib/sales";
 import { hasPerm } from "@/server/auth";
 import { listSales } from "@/server/sales";
@@ -23,7 +23,8 @@ export default async function ClienteDetalle({ params }: PageProps<"/clientes/[i
   const valid = mine.filter((s) => !saleVoid(s));
   const total = valid.reduce((a, s) => a + saleNet(s), 0);
   const last = valid.reduce((a, s) => Math.max(a, s.t), 0);
-  const holds = its.filter((i) => i.hold?.client === id);
+  const itsById = new Map(its.map((i) => [i.id, i]));
+  const holds = its.filter((i) => i.hold?.client === id && holdGroup(i.hold, i.id)[0] === i.id);
   const pendingTotal = valid.reduce((a, s) => a + s.pending, 0);
   const now = Date.now();
   const warrs = valid.flatMap((s) => s.lines.map((l) => ({ s, l })).filter(({ l }) => lineNet(l) > 0 && l.warr > 0 && warrEnd(s.t, l) > now));
@@ -47,7 +48,7 @@ export default async function ClienteDetalle({ params }: PageProps<"/clientes/[i
           <h2 className="px-4 pt-3 font-semibold">Apartados activos</h2>
           <table className="t"><thead><tr><th>Recibo</th><th>Equipo</th><th>Vence</th><th className="num">Abonado</th><th className="num">Saldo</th></tr></thead>
             <tbody>{holds.map((i) => i.hold && (
-              <tr key={i.id}><td><Link href={`/apartados/${i.id}`} className="font-semibold hover:underline">{i.hold.no}</Link></td><td>{i.name}<div className="note">{i.serial}</div></td><td>{fdate(i.hold.expires)}</td><td className="num">{fmt(i.hold.abono)}</td><td className="num"><b>{fmt(holdBal(i.price, i.hold))}</b></td></tr>))}</tbody></table>
+              <tr key={i.id}><td><Link href={`/apartados/${i.id}`} className="font-semibold hover:underline">{i.hold.no}</Link></td><td>{holdGroup(i.hold, i.id).map((gid) => itsById.get(gid)?.name ?? gid).join(", ")}<div className="note">{i.serial}</div></td><td>{fdate(i.hold.expires)}</td><td className="num">{fmt(i.hold.abono)}</td><td className="num"><b>{fmt(holdBal(i.price, i.hold))}</b></td></tr>))}</tbody></table>
         </div>
       )}
       {warrs.length > 0 && (
