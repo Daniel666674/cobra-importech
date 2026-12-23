@@ -19,12 +19,13 @@ export default async function Inventario({ searchParams }: PageProps<"/inventari
   const me = await requireMe("inv_view");
   const sp = await searchParams;
   const one = (k: string) => { const v = sp[k]; return (Array.isArray(v) ? v[0] : v) ?? ""; };
-  const f = { q: one("q"), cat: one("cat"), cond: one("cond"), status: one("status") || "stock" };
+  const f = { q: one("q"), cat: one("cat"), cond: one("cond"), status: one("status") || "stock", excludeCat: "Accesorios" };
   const model = one("model");
   const sort = one("sort");
   const db = await getDb();
   const [base, [{ n: review }], [cfg]] = await Promise.all([listItems(db, f), db.select({ n: count() }).from(items).where(eq(items.status, "En revisión")), db.select().from(settings).limit(1)]);
-  const CATS = catDefs(cfg.categories).map((c) => c.name);
+  // Los accesorios tienen su propia pestaña (Accesorios); aquí solo van los equipos.
+  const CATS = catDefs(cfg.categories).map((c) => c.name).filter((c) => c !== "Accesorios");
   // Orden de modelos = orden del catálogo (los que no estén en él van al final, por nombre).
   const rank = new Map(CATALOG.map((c, i) => [c.name, i]));
   const byModel = (a: { name: string }, b: { name: string }) => (rank.get(a.name) ?? 1e6) - (rank.get(b.name) ?? 1e6) || a.name.localeCompare(b.name);
@@ -63,7 +64,7 @@ export default async function Inventario({ searchParams }: PageProps<"/inventari
         <input type="date" name="desde" defaultValue={xf.desde} aria-label="Ingresó desde" title="Ingresó desde" />
         <input type="date" name="hasta" defaultValue={xf.hasta} aria-label="Ingresó hasta" title="Ingresó hasta" />
         {canCost && <select name="marg" defaultValue={xf.marg} aria-label="Margen"><option value="">Cualquier margen</option><option value="neg">Pierden plata</option><option value="bajo">Margen menor a 10 %</option><option value="sin">Sin precio</option></select>}
-        <div className="flex flex-wrap items-center gap-2 sm:col-span-2 lg:col-span-7"><button className="btn">Aplicar filtros</button>{(xf.origen || xf.sede || xf.pmin || xf.pmax || xf.desde || xf.hasta || xf.marg || xf.edad) && <Link className="btn" href={`/inventario?${filtersToQuery({ q: f.q, cat: f.cat, cond: f.cond, status: f.status } as never)}`}>Quitar filtros avanzados</Link>}<a className="btn" href={`/api/inventario-csv?${filtersToQuery({ q: f.q, cat: f.cat, cond: f.cond, status: f.status, model, ...xf } as never)}`}>⬇️ Excel (CSV)</a></div>
+        <div className="flex flex-wrap items-center gap-2 sm:col-span-2 lg:col-span-7"><button className="btn">Aplicar filtros</button>{(xf.origen || xf.sede || xf.pmin || xf.pmax || xf.desde || xf.hasta || xf.marg || xf.edad) && <Link className="btn" href={`/inventario?${filtersToQuery({ q: f.q, cat: f.cat, cond: f.cond, status: f.status } as never)}`}>Quitar filtros avanzados</Link>}<a className="btn" href={`/api/inventario-csv?${filtersToQuery({ q: f.q, cat: f.cat, cond: f.cond, status: f.status, model, excludeCat: f.excludeCat, ...xf } as never)}`}>⬇️ Excel (CSV)</a></div>
       </form>
       <div className="card overflow-x-auto">
         {rows.length === 0 ? <Empty>No hay productos con esos filtros.</Empty> : (

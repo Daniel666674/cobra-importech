@@ -14,7 +14,7 @@ export async function GET(req: Request) {
   const sp = Object.fromEntries(new URL(req.url).searchParams.entries());
   const xf = parseItemFilters(sp);
   const db = await getDb();
-  const rows = (await listItems(db, { q: sp.q ?? "", cat: sp.cat ?? "", cond: sp.cond ?? "", status: sp.status ?? "stock" })).filter((it) => (!sp.model || it.name === sp.model) && matchItem(it, xf));
+  const rows = (await listItems(db, { q: sp.q ?? "", cat: sp.cat ?? "", excludeCat: sp.excludeCat ?? "", cond: sp.cond ?? "", status: sp.status ?? "stock" })).filter((it) => (!sp.model || it.name === sp.model) && matchItem(it, xf));
   const cost = hasPerm(me, "cost_view");
   const lines = [["SKU", "Categoría", "Producto", "Detalle", "Color", "Condición", "Estado", "IMEI/Serie", "Cantidad", "Origen", "Sede", "Ingresó", "Precio", ...(cost ? ["Costo", "Reparaciones"] : [])].join(";")];
   for (const it of rows) lines.push([it.sku, it.cat, it.name, it.spec, it.color, it.cond, it.status, it.serial, stockQty(it), `${originOf(it.src)}${it.src ? " (" + it.src + ")" : ""}`, it.branch, new Date(it.acq - 5 * 3600_000).toISOString().slice(0, 10), it.price, ...(cost ? [it.cost, it.repairs] : [])].map(cell).join(";"));
