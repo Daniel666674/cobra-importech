@@ -32,7 +32,7 @@ export async function dashboard(db: Db, now = Date.now(), branch = "") {
   const aged = stock.filter((it) => !isQty(it) && it.status === "En vitrina" && daysIn(it, now) >= st.agedDays);
   if (aged.length) alerts.push({ key: "aged", level: "warn", title: `${aged.length} equipos con más de ${st.agedDays} días en vitrina`, detail: "Capital inmovilizado: considera bajar el precio.", href: "/inventario?status=stock" });
   const low = its.filter((it) => isQty(it) && it.min && it.qty <= it.min);
-  if (low.length) alerts.push({ key: "reorder", level: "warn", title: `${low.length} productos con stock bajo`, detail: low.slice(0, 3).map((i) => i.name).join(" · "), href: "/inventario" });
+  if (low.length) alerts.push({ key: "reorder", level: "warn", title: `${low.length} productos con stock bajo`, detail: low.slice(0, 3).map((i) => i.name).join(" · "), href: low.every((it) => it.cat === "Accesorios") ? "/accesorios" : "/inventario" });
   // Un apartado de varios equipos guarda el mismo hold en cada uno: se cuenta una sola vez (el primero del grupo).
   const holds = its.filter((it) => it.hold && holdGroup(it.hold, it.id)[0] === it.id);
   const soon = holds.filter((it) => holdLeft(it.hold!, now) <= 2);

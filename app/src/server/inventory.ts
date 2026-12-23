@@ -225,13 +225,14 @@ export async function deleteItem(db: Db, a: Actor, id: string) {
   return requestDelete(db, a, id);
 }
 
-export type ItemFilter = { q?: string; cat?: string; cond?: string; status?: string };
+export type ItemFilter = { q?: string; cat?: string; excludeCat?: string; cond?: string; status?: string };
 
 export async function listItems(db: Db, f: ItemFilter = {}) {
   const rows = await db.select().from(items).orderBy(desc(items.acq));
   const q = (f.q ?? "").toLowerCase().trim();
   return rows.filter((it) => {
     if (f.cat && it.cat !== f.cat) return false;
+    if (f.excludeCat && it.cat === f.excludeCat) return false;
     if (f.cond && it.cond !== f.cond) return false;
     if (f.status === "stock" && !(isQty(it) ? it.qty > 0 : it.status !== "Vendido")) return false;
     if (f.status && f.status !== "stock" && it.status !== f.status) return false;
